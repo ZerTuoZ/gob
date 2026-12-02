@@ -368,8 +368,14 @@
       if (target.auto) cards = FP.autoCards(document);
       else {
         try { cards = Array.from(document.querySelectorAll(target.card)); } catch (e) { cards = []; }
-        // cartes imbriquées : on garde la plus externe
-        cards = cards.filter(c => !(c.parentElement && c.parentElement.closest(target.card)));
+        if (target.innermost) {
+          // cartes imbriquées : on garde la plus INTERNE (cellule de listing,
+          // pas la cellule de mise en page qui englobe plusieurs annonces)
+          cards = cards.filter(c => !cards.some(o => o !== c && c.contains(o)));
+        } else {
+          // sinon : on garde la plus externe
+          cards = cards.filter(c => !(c.parentElement && c.parentElement.closest(target.card)));
+        }
       }
       if (target.single) cards = cards.slice(0, 1);
       for (const c of cards) if (!c.closest('[data-fp-host]')) found.push({ card: c, target });

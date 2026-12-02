@@ -120,11 +120,16 @@
       // lien d'enchère + un prix en yens, avec repli sur la détection auto.
       targets: [
         {
-          card: 'table tr',
+          // Jauce : grille en tableaux, chaque listing est une CELLULE
+          // (image + lien titre + « Bid: X yen » + « Time left »).
+          // innermost = ne garder que les cellules de listing les plus
+          // internes, pas les cellules de mise en page qui les englobent.
+          card: 'table td, table th',
+          innermost: true,
           require: 'a[href*="auction"], a[href*="bid.php"], a[href*="item.php"]',
           title: ['a[title]@title', 'img[alt]@alt', 'a[href*="auction"]', 'a[href*="bid.php"]', 'a[href*="item.php"]'],
           titleReject: /\bbid\b|\bbids\b|time left|yen|jpy|shipping|bid now|current/i,
-          price: ['td', 'b', 'font'],
+          price: ['b', 'font', '[class*="price"]'],
           link: ['a[href*="auction"]@href', 'a[href*="bid.php"]@href', 'a[href*="item.php"]@href']
         },
         {
