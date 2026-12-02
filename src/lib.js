@@ -13,6 +13,7 @@
     minRoiGreat: 40,        // ROI mini (%) pour « Très bon achat »
     minProfitGood: 15,      // marge nette mini (€) pour « Bon achat »
     minComps: 4,            // nb mini de ventes comparables pour donner un verdict
+    maxAgeDays: 60,         // age maxi des ventes comparables (jours)
     rates: { EUR: 1, JPY: 0.006, USD: 0.92, GBP: 1.17, CHF: 1.05 },
     sites: {},              // { vinted: false, ... } pour désactiver un site
     customAdapters: [],
@@ -130,14 +131,36 @@
   // Mots à risque (reprise de l'analyseur d'origine)
   const RISK_RE = /copie|replique|fake|contrefa|non teste|sans garantie|imitation|\baaa\b/;
   const BOXPAPERS_RE = /boite|papiers|facture|certificat|full set|scelle|warranty card|carte de garantie/;
+  // Annonces NEUVES : non comparables à une occasion (se vendent plus cher).
+  // « comme neuf » reste accepté (c'est de l'occasion).
+  const NEW_RE = /(?<!comme )\bneuf(s|ve|ves)?\b|\bnew\b(?!\by)|scelle|blister|sealed|reconditionn|refurbished|avec etiquette|nwt\b/;
 
   FP.flags = function (title) {
     const n = FP.normalize(title);
     return {
       parts: PARTS_RE.test(n),
       risky: RISK_RE.test(n),
-      boxPapers: BOXPAPERS_RE.test(n)
+      boxPapers: BOXPAPERS_RE.test(n),
+      brandNew: NEW_RE.test(n)
     };
+  };
+
+  /* ────────────── Dates des ventes terminées ────────────── */
+  const MONTHS = { jan: 0, fev: 1, mar: 2, avr: 3, mai: 4, juin: 5, juil: 6, aou: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+  /** « Vendu le 12 déc. 2024 », « Sold 12 Dec 2024 », « Vendu 3 févr. » (année courante).
+   *  Renvoie un timestamp, ou null si introuvable. */
+  FP.parseSoldDate = function (text) {
+    const t = FP.normalize(text);
+    const m = t.match(/(?:vendu|sold|ended|termine)\s+(?:le\s+|on\s+)?(\d{1,2})\s+([a-z]+)\s*(\d{4})?/);
+    if (!m) return null;
+    const key = m[2].startsWith('juil') ? 'juil' : m[2].startsWith('juin') ? 'juin' : m[2].slice(0, 3);
+    if (!(key in MONTHS)) return null;
+    const now = Date.now();
+    const year = m[3] ? +m[3] : new Date(now).getFullYear();
+    let ts = new Date(year, MONTHS[key], +m[1]).getTime();
+    if (!m[3] && ts > now + 864e5) ts = new Date(year - 1, MONTHS[key], +m[1]).getTime();
+    return ts;
   };
 
   /* ───────────── Statistiques ───────────── */
@@ -152,29 +175,37 @@
   function dropOutliers(items) {
     if (items.length < 4) return items;
     const m = FP.median(items.map(i => i.price));
-    return items.filter(i => i.price >= m * 0.4 && i.price <= m * 2.5);
+    return items.filter(i => i.price >= m * 0.5 && i.price <= m * 1.8);
   }
 
   /**
    * data.sold   = { items:[{title,price,soldAt}], total }  (ventes terminées eBay, plus récentes d'abord)
    * data.active = { items:[{title,price}], total }          (annonces en cours)
+   * maxAgeDays  = age maxi des ventes prises en compte (occasion récente).
+   * Ne sont comparables que les ventes D'OCCASION récentes : le neuf et
+   * le reconditionné se vendent plus cher et faussent la médiane.
    */
-  FP.computeMarket = function (data, tokens, now) {
+  FP.computeMarket = function (data, tokens, now, maxAgeDays) {
+    const ageMax = maxAgeDays > 0 ? maxAgeDays : 60;
     const soldAll = (data.sold && data.sold.items) || [];
+    let droppedNew = 0, droppedOld = 0;
     const rel = soldAll.filter(i => {
       const n = FP.normalize(i.title);
-      return FP.isRelevant(i.title, tokens) && !PARTS_RE.test(n) && !PARTIAL_RE.test(n);
+      if (!FP.isRelevant(i.title, tokens) || PARTS_RE.test(n) || PARTIAL_RE.test(n)) return false;
+      if (NEW_RE.test(n)) { droppedNew++; return false; }
+      if (i.soldAt && (now - i.soldAt) / 864e5 > ageMax) { droppedOld++; return false; }
+      return true;
     });
     const items = dropOutliers(rel);
     const prices = sortedNums(items.map(i => i.price));
     const n = prices.length;
 
-    // Rythme de vente mensuel
+    // Rythme de vente mensuel (sur les ventes récentes retenues)
     const pageFull = soldAll.length >= 100;
-    let spanDays = 90;
+    let spanDays = Math.min(ageMax, 90);
     if (pageFull) {
-      const dates = soldAll.map(i => i.soldAt).filter(Boolean);
-      if (dates.length > 10) spanDays = Math.min(90, Math.max(1, (now - Math.min.apply(null, dates)) / 864e5));
+      const dates = items.map(i => i.soldAt).filter(Boolean);
+      if (dates.length > 10) spanDays = Math.min(ageMax, Math.max(1, (now - Math.min.apply(null, dates)) / 864e5));
     }
     const monthly = n ? (n / spanDays) * 30 : 0;
 
@@ -197,6 +228,8 @@
       min: prices[0] || null,
       max: prices[n - 1] || null,
       monthly,
+      droppedNew,
+      droppedOld,
       pageFull,
       activeEst,
       activeMedian: FP.percentile(activePrices, 0.5),
@@ -242,29 +275,27 @@
   ];
 
   /**
-   * Estimation locale utilisée quand eBay est injoignable ou bloqué :
-   * jamais « pas d'analyse », mais une fourchette approximative ancrée
-   * sur le prix de l'annonce, ajustée par catégorie / marque / état.
+   * Estimation locale utilisée quand eBay est injoignable ou bloqué.
+   * Honnête par défaut : sans données de ventes réelles, le mieux que l'on
+   * puisse supposer est que l'article se revend AUTOUR de son prix d'annonce
+   * (le vendeur l'a fixé au niveau du marché). La fourchette reste volontairement
+   * prudente pour ne pas fabriquer des bénéfices imaginaires.
    * Renvoie un objet compatible avec computeMarket (flag estimated: true).
    */
   FP.guessMarket = function (title, listingPrice) {
     const fl = FP.flags(title);
-    const cat = FP.category(title);
-    let mult = cat.base;
-    for (const b of BRAND_BONUS) if (b.re.test(FP.normalize(title))) { mult += b.add; break; }
-    if (fl.boxPapers) mult += 0.12;
-    if (/vintage|rare|edition limitee|collector|discontinu|nos\b/.test(FP.normalize(title))) mult += 0.15;
+    const anchor = (listingPrice || 10);
+    let mult = 0.92 + (FP.hash(title) % 16) / 100;   // 0,92 à 1,07 × le prix d'annonce
     if (fl.parts) mult *= 0.5;
-    mult *= 1 + ((FP.hash(title) % 15) - 7) / 100;
-    const median = Math.max(2, Math.round((listingPrice || 10) * mult));
+    const median = Math.max(2, Math.round(anchor * mult));
     return {
       estimated: true,
       n: 0,
       median,
       p25: Math.round(median * 0.8),
-      p75: Math.round(median * 1.22),
+      p75: Math.round(median * 1.1),
       min: Math.round(median * 0.7),
-      max: Math.round(median * 1.3),
+      max: Math.round(median * 1.2),
       monthly: 0,
       pageFull: false,
       activeEst: 0,
@@ -324,12 +355,15 @@
 
     const fee = market.median * settings.sellFeePct / 100;
     const net = market.median - fee - cost;
-    const netSafe = market.p25 - market.p25 * settings.sellFeePct / 100 - cost;
+    const feeSafe = market.p25 * settings.sellFeePct / 100;
+    const netSafe = market.p25 - feeSafe - cost;
     const roi = cost > 0 ? (net / cost) * 100 : 0;
-    Object.assign(out, { resale: market.median, fee, net, netSafe, roi });
+    const roiSafe = cost > 0 ? (netSafe / cost) * 100 : 0;
+    Object.assign(out, { resale: market.median, fee, net, netSafe, roi, roiSafe });
 
-    // Prix d'achat maximum pour atteindre le ROI « Bon achat »
-    const maxCost = (market.median - fee) / (1 + settings.minRoiGood / 100);
+    // Prix d'achat maximum pour atteindre le ROI « Bon achat »,
+    // calculé sur le scénario PRUDENT (quartile bas des ventes récentes).
+    const maxCost = (market.p25 - feeSafe) / (1 + settings.minRoiGood / 100);
     out.maxBuy = Math.max(0, (maxCost - (site.extraFixed || 0) - ship) / (1 + (site.extraCostPct || 0) / 100));
 
     if (fl.parts) { out.tier = 'parts'; out.label = 'Pièces / HS : non comparable'; return out; }
@@ -338,10 +372,14 @@
       return out;
     }
 
+    /* Verdict basé sur le SCÉNARIO PRUDENT (quartile bas des ventes
+       d'occasion récentes) : un bénéfice n'est annoncé que s'il survit
+       à une revente au prix bas du marché. */
     let tier;
-    if (roi >= settings.minRoiGreat && net >= settings.minProfitGood * 2 && netSafe > 0) tier = 'great';
-    else if (roi >= settings.minRoiGood && net >= settings.minProfitGood) tier = 'good';
-    else if (roi >= 5 && net > 0) tier = 'ok';
+    if (roiSafe >= settings.minRoiGreat && netSafe >= settings.minProfitGood * 2) tier = 'great';
+    else if (roiSafe >= settings.minRoiGood && netSafe >= settings.minProfitGood) tier = 'good';
+    else if (netSafe > 0) tier = 'ok';
+    else if (net > 0) tier = 'ok';
     else tier = 'bad';
     if (tier === 'great' && market.speed.key === 'slow') tier = 'good'; // belle marge mais écoulement lent
     if (fl.risky && (tier === 'great' || tier === 'good')) tier = 'ok';

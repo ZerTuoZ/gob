@@ -38,17 +38,6 @@
   }
 
   /* ───────────── Lecture des pages eBay.fr ───────────── */
-  const MONTHS = { jan: 0, fev: 1, mar: 2, avr: 3, mai: 4, juin: 5, juil: 6, aou: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-
-  function parseSoldDate(text) {
-    const m = String(text).match(/vendu\s+(?:le\s+)?(\d{1,2})\s+([^\s\d]+?)\.?\s+(\d{4})/i);
-    if (!m) return null;
-    const mon = FP.normalize(m[2]);
-    const key = mon.startsWith('juil') ? 'juil' : mon.startsWith('juin') ? 'juin' : mon.slice(0, 3);
-    if (!(key in MONTHS)) return null;
-    return new Date(+m[3], MONTHS[key], +m[1]).getTime();
-  }
-
   function ebayUrl(q, kind) {
     const base = 'https://www.ebay.fr/sch/i.html?_nkw=' + encodeURIComponent(q) + '&_ipg=120';
     return kind === 'sold' ? base + '&LH_Sold=1&LH_Complete=1&_sop=13' : base + '&_sop=12';
@@ -75,7 +64,7 @@
       items.push({
         title,
         price: FP.toEUR(prices[0].value, prices[0].currency, settings.rates),
-        soldAt: parseSoldDate(li.textContent || '')
+        soldAt: FP.parseSoldDate(li.textContent || '')
       });
     }
     let total = items.length;
@@ -115,7 +104,7 @@
       const data = await getEbayData(queries[i].q);
       if (data.blocked) return { error: 'blocked' };
       if (data.error) return { error: 'network' };
-      const m = FP.computeMarket(data, queries[i].tokens, Date.now());
+      const m = FP.computeMarket(data, queries[i].tokens, Date.now(), settings.maxAgeDays);
       m.query = queries[i].q;
       m.broadened = i > 0;
       last = m;
@@ -237,7 +226,9 @@
 
     let top = '<span class="v">' + TIER_ICON[res.tier] + ' ' + res.label + '</span>';
     if (res.net != null && (res.tier !== 'parts' && res.tier !== 'suspect')) {
-      top += '<span class="m">' + sign(res.net) + ' (' + Math.round(res.roi) + ' %)</span>';
+      const safeNet = res.netSafe != null ? res.netSafe : res.net;
+      const safeRoi = res.roiSafe != null ? res.roiSafe : res.roi;
+      top += '<span class="m">' + sign(safeNet) + ' (' + Math.round(safeRoi) + ' %)</span>';
     }
     if (res.resale) top += '<span class="s">revente ≈ ' + eur(res.resale) + '</span>';
     if (speedTxt && res.tier !== 'na') top += '<span class="s">' + speedTxt + '</span>';
@@ -245,7 +236,7 @@
 
     let more = '<table>';
     if (market && market.n) {
-      more += '<tr><td>Prix médian vendu (' + market.n + ' ventes)</td><td>' + eur(market.median) + '</td></tr>';
+      more += '<tr><td>Prix médian des ventes d\'occasion récentes (' + market.n + ' ventes)</td><td>' + eur(market.median) + '</td></tr>';
       more += '<tr><td>Fourchette (25–75 %)</td><td>' + eur(market.p25) + ' – ' + eur(market.p75) + '</td></tr>';
     }
     more += '<tr><td>Coût total estimé' + (res.ship != null ? ' (port ' + eur(res.ship) + ')' : '') + '</td><td>' + eur(res.cost) + '</td></tr>';
@@ -265,6 +256,10 @@
     if (res.tier === 'parts') more += '<div class="warn">Annonce signalée en panne / pour pièces : les ventes trouvées concernent des articles fonctionnels.</div>';
     if (res.flags.risky) more += '<div class="warn">Mots à risque détectés dans le titre (copie, réplique, non testé…).</div>';
     if (res.flags.boxPapers) more += '<div class="note">Boîte / papiers mentionnés : rassure l’acheteur et accélère la revente.</div>';
+    if (market && (market.droppedNew || market.droppedOld)) {
+      more += '<div class="note">' + (market.droppedNew || 0) + ' vente(s) exclue(s) : neuf / reconditionné (prix trop élevés pour une occasion) ; ' +
+        (market.droppedOld || 0) + ' vente(s) de plus de ' + settings.maxAgeDays + ' jours ignorée(s).</div>';
+    }
     if (market && market.broadened) more += '<div class="note">Recherche élargie (« ' + esc(market.query) + ' ») faute de ventes sur le titre complet : modèle moins précis.</div>';
     if (market && market.pageFull) more += '<div class="note">Marché très actif : seules les 120 dernières ventes eBay sont analysées.</div>';
 
@@ -298,7 +293,7 @@
       more += '<div class="warn">⚠ ' + reasonTxt + '</div>';
     }
 
-    more += '<div class="note">Estimation indicative basée sur les ventes terminées eBay.fr — pas une garantie de revente.</div>';
+    more += '<div class="note">Estimation indicative basée sur les ventes d\'occasion récentes (≤ ' + settings.maxAgeDays + ' jours) sur eBay.fr — pas une garantie de revente.</div>';
 
     setBadge(root, res.tier, top, more);
   }

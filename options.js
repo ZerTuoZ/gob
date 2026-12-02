@@ -1,6 +1,6 @@
 const STORE = 'fp_settings';
 const $ = id => document.getElementById(id);
-const NUM_FIELDS = ['sellFeePct', 'defaultShipping', 'minRoiGood', 'minRoiGreat', 'minProfitGood', 'minComps'];
+const NUM_FIELDS = ['sellFeePct', 'defaultShipping', 'minRoiGood', 'minRoiGreat', 'minProfitGood', 'minComps', 'maxAgeDays'];
 const RATES = ['JPY', 'USD', 'GBP'];
 const EXAMPLE = [
   {

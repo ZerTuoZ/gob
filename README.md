@@ -1,5 +1,28 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.2 — prix de revente réalistes (fini les faux bénéfices)
+
+Les comparables ne sont plus pollués par le neuf et les vieilles ventes :
+
+- **Ventes d'occasion uniquement** : les ventes « neuf », « scellé »,
+  « reconditionné », « avec étiquette » sont **exclues** du calcul (une occurrence
+  de « comme neuf » reste acceptée, c'est de l'occasion).
+- **Ventes récentes uniquement** : seules les ventes terminées des
+  **60 derniers jours** (réglable) sont prises en compte ; la date de chaque vente
+  (« Vendu le 12 déc. 2024 », « Sold 3 Dec 2024 », année implicite acceptée) est
+  lue et filtrée.
+- **Verdict basé sur le scénario prudent** : la marge affichée et le verdict sont
+  calculés sur le **quartile bas** (25 % des ventes les moins chères), plus sur la
+  médiane optimiste. « Prix d'achat max conseillé » aussi.
+- **Valeurs aberrantes resserrées** : les ventes hors [0,5 × ; 1,8 ×] de la
+  médiane sont ignorées.
+- **Honnêteté avant tout** : s'il y a trop peu de ventes d'occasion récentes,
+  le badge affiche « Données insuffisantes » plutôt qu'un bénéfice inventé.
+- **Estimation locale recentrée** : quand eBay est injoignable, l'estimation
+  suppose que l'article se revend **autour de son prix d'annonce** (0,92–1,07 ×),
+  pas 30 % au-dessus comme avant.
+- Le badge détaille combien de ventes ont été exclues (neuf / trop anciennes).
+
 Affiche sous chaque annonce (Vinted, Leboncoin, eBay, Catawiki, Jauce…) un badge
 FlipPulse : **marge nette de revente, verdict d'achat, vitesse de revente, et où
 revendre au meilleur prix**.
