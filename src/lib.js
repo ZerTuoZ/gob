@@ -370,8 +370,11 @@
     out.maxBuy = Math.max(0, (maxCost - (site.extraFixed || 0) - ship) / (1 + (site.extraCostPct || 0) / 100));
 
     if (fl.parts) { out.tier = 'parts'; out.label = 'Pièces / HS : non comparable'; return out; }
-    if (listing.priceEUR < market.median * 0.35) {
-      out.tier = 'suspect'; out.label = 'Prix suspect';
+    // Prix anormalement bas (< 25 % du marché) : probablement une arnaque,
+    // une contrefaçon ou un lot incomplet. On ne crie pas « affaire en or »
+    // sur une annonce douteuse.
+    if (listing.priceEUR < market.median * 0.25) {
+      out.tier = 'suspect'; out.label = 'Prix suspect — vérifiez';
       return out;
     }
 

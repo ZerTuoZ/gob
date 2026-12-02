@@ -38,8 +38,8 @@
   }
 
   /* ───────────── Lecture des pages eBay.fr ───────────── */
-  function ebayUrl(q, kind) {
-    const base = 'https://www.ebay.fr/sch/i.html?_nkw=' + encodeURIComponent(q) + '&_ipg=120';
+  function ebayUrl(q, kind, host) {
+    const base = 'https://' + (host || 'www.ebay.fr') + '/sch/i.html?_nkw=' + encodeURIComponent(q) + '&_ipg=120';
     return kind === 'sold' ? base + '&LH_Sold=1&LH_Complete=1&_sop=13' : base + '&_sop=12';
   }
 
@@ -83,14 +83,23 @@
     if (cached) return cached;
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
-      const [s, a] = await Promise.all([fetchText(ebayUrl(q, 'sold')), fetchText(ebayUrl(q, 'active'))]);
-      if (!s.ok) return { error: (s.status === 403 || s.status === 429) ? 'blocked' : 'network' };
-      const sold = parseEbayPage(s.text);
-      if (sold.blocked) return { blocked: true };
-      const active = a.ok ? parseEbayPage(a.text) : { items: [], total: 0 };
-      const data = { sold: { items: sold.items, total: sold.total }, active: { items: active.items, total: active.total } };
-      if (sold.items.length) await cacheSet(key, data); // on ne garde pas les pages vides en cache
-      return data;
+      /* eBay.fr bloque parfois les requêtes automatisées : on retente sur
+         eBay.com avant de déclarer forfait. */
+      let lastErr = { error: 'network' };
+      for (const host of ['www.ebay.fr', 'www.ebay.com']) {
+        const [s, a] = await Promise.all([fetchText(ebayUrl(q, 'sold', host)), fetchText(ebayUrl(q, 'active', host))]);
+        if (!s.ok) {
+          lastErr = { error: (s.status === 403 || s.status === 429) ? 'blocked' : 'network' };
+          continue;
+        }
+        const sold = parseEbayPage(s.text);
+        if (sold.blocked) { lastErr = { error: 'blocked' }; continue; }
+        const active = a.ok ? parseEbayPage(a.text) : { items: [], total: 0 };
+        const data = { sold: { items: sold.items, total: sold.total }, active: { items: active.items, total: active.total } };
+        if (sold.items.length) await cacheSet(key, data); // on ne garde pas les pages vides en cache
+        return data;
+      }
+      return lastErr;
     })();
     inflight.set(key, p);
     try { return await p; } finally { inflight.delete(key); }
@@ -253,7 +262,7 @@
     if (!b.__fp) { b.__fp = true; b.addEventListener('click', () => b.classList.toggle('open')); }
   }
 
-  function renderResult(root, listing, res, market) {
+  function renderResult(root, listing, res, market, site) {
     const sign = v => (v >= 0 ? '+' : '−') + eur(Math.abs(v));
     const estimated = !!(market && market.estimated);
     const speed = market && market.speed;
@@ -289,6 +298,10 @@
     more += '</table>';
 
     if (listing.priceKind === 'bid') more += '<div class="warn">Prix = enchère en cours : le prix final peut être plus élevé. Le calcul suppose que l’enchère s’arrête là.</div>';
+    if (site && (site.extraCostPct || site.extraFixed)) {
+      more += '<div class="warn">Coût total incluant les frais d\'achat ' + esc(site.name || 'du site') + ' : +' + (site.extraCostPct || 0) + ' %' +
+        (site.extraFixed ? ' + ' + eur(site.extraFixed) : '') + '.</div>';
+    }
     if (res.tier === 'suspect') more += '<div class="warn">Prix très inférieur au marché : contrefaçon, arnaque, pièce défectueuse ou erreur de titre possibles.</div>';
     if (res.tier === 'parts') more += '<div class="warn">Annonce signalée en panne / pour pièces : les ventes trouvées concernent des articles fonctionnels.</div>';
     if (res.flags.risky) more += '<div class="warn">Mots à risque détectés dans le titre (copie, réplique, non testé…).</div>';
@@ -323,6 +336,7 @@
       }
     }
 
+    if (estimated) top += '<span class="s">⚠ estimation</span>';
     if (estimated) {
       const reasonTxt = market.fallbackReason === 'blocked'
         ? 'eBay demande une vérification : ouvre ebay.fr, valide-la, puis recharge — en attendant, verdict basé sur une estimation locale.'
@@ -354,7 +368,7 @@
     if (r.error) r = fallbackMarket(listing.title, listing.priceEUR, r.error);
     const res = FP.evaluate(listing, r.market, settings, adapter);
     log(listing.title, res.tier, res);
-    renderResult(root, listing, res, r.market);
+    renderResult(root, listing, res, r.market, adapter);
   }
 
   // File d'attente : 3 analyses en parallèle (le background espace les requêtes réseau)
