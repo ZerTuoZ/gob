@@ -1,0 +1,421 @@
+/* FlipPulse — content script.
+   Pour chaque annonce visible : lit titre + prix, interroge les ventes terminées d'eBay.fr,
+   calcule marge / ROI / rapidité de revente, puis affiche un badge sous l'annonce. */
+(function () {
+  'use strict';
+  const FP = globalThis.FP;
+  if (!FP || window.__flippulseLoaded) return;
+  window.__flippulseLoaded = true;
+
+  const STORE = 'fp_settings';
+  const CACHE_TTL = 6 * 3600 * 1000;
+  let settings = null;
+  let adapter = null;
+
+  const log = (...a) => { if (settings && settings.debug) console.log('[FlipPulse]', ...a); };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const eur = v => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(v);
+
+  /* ───────────── Accès réseau (via le background) ───────────── */
+  async function fetchText(url) {
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'fetch', url });
+      return r || { ok: false, error: 'no-response' };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  }
+
+  async function cacheGet(key) {
+    try {
+      const o = await chrome.storage.local.get(key);
+      const v = o[key];
+      return v && Date.now() - v.t < CACHE_TTL ? v.d : null;
+    } catch (e) { return null; }
+  }
+  async function cacheSet(key, d) {
+    try { await chrome.storage.local.set({ [key]: { t: Date.now(), d } }); } catch (e) { /* quota */ }
+  }
+
+  /* ───────────── Lecture des pages eBay.fr ───────────── */
+  const MONTHS = { jan: 0, fev: 1, mar: 2, avr: 3, mai: 4, juin: 5, juil: 6, aou: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+  function parseSoldDate(text) {
+    const m = String(text).match(/vendu\s+(?:le\s+)?(\d{1,2})\s+([^\s\d]+?)\.?\s+(\d{4})/i);
+    if (!m) return null;
+    const mon = FP.normalize(m[2]);
+    const key = mon.startsWith('juil') ? 'juil' : mon.startsWith('juin') ? 'juin' : mon.slice(0, 3);
+    if (!(key in MONTHS)) return null;
+    return new Date(+m[3], MONTHS[key], +m[1]).getTime();
+  }
+
+  function ebayUrl(q, kind) {
+    const base = 'https://www.ebay.fr/sch/i.html?_nkw=' + encodeURIComponent(q) + '&_ipg=120';
+    return kind === 'sold' ? base + '&LH_Sold=1&LH_Complete=1&_sop=13' : base + '&_sop=12';
+  }
+
+  function parseEbayPage(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const hasResults = !!doc.querySelector('.srp-results, .srp-controls__count-heading');
+    if (!hasResults && /captcha|splashui|v[eé]rification de s[eé]curit[eé]|Pardon Our Interruption/i.test(html)) {
+      return { blocked: true, items: [], total: 0 };
+    }
+    let nodes = Array.from(doc.querySelectorAll('ul.srp-results > li'));
+    if (!nodes.length) nodes = Array.from(doc.querySelectorAll('li.s-item, li.s-card, div.s-card'));
+    const items = [];
+    for (const li of nodes) {
+      const tEl = li.querySelector('.s-item__title, .s-card__title, [role="heading"]');
+      const pEl = li.querySelector('.s-item__price, .s-card__price');
+      if (!tEl || !pEl) continue;
+      const priceText = pEl.textContent || '';
+      const prices = FP.parsePrices(priceText);
+      if (prices.length !== 1) continue; // fourchettes « 10 € à 20 € » ignorées
+      const title = (tEl.textContent || '').replace(/^\s*(Nouvelle annonce|Sponsoris[ée]e?)\s*/i, '').trim();
+      if (!title || /^(shop on ebay|r[eé]sultats)/i.test(title)) continue;
+      items.push({
+        title,
+        price: FP.toEUR(prices[0].value, prices[0].currency, settings.rates),
+        soldAt: parseSoldDate(li.textContent || '')
+      });
+    }
+    let total = items.length;
+    const head = doc.querySelector('.srp-controls__count-heading');
+    if (head) {
+      const m = (head.textContent || '').replace(/\u00a0|\u202f/g, ' ').match(/([\d][\d\s.]*)\s*r[eé]sultat/i);
+      if (m) total = parseInt(m[1].replace(/[\s.]/g, ''), 10) || total;
+    }
+    return { items, total };
+  }
+
+  const inflight = new Map();
+  async function getEbayData(q) {
+    const key = 'fpc:' + q;
+    const cached = await cacheGet(key);
+    if (cached) return cached;
+    if (inflight.has(key)) return inflight.get(key);
+    const p = (async () => {
+      const [s, a] = await Promise.all([fetchText(ebayUrl(q, 'sold')), fetchText(ebayUrl(q, 'active'))]);
+      if (!s.ok) return { error: (s.status === 403 || s.status === 429) ? 'blocked' : 'network' };
+      const sold = parseEbayPage(s.text);
+      if (sold.blocked) return { blocked: true };
+      const active = a.ok ? parseEbayPage(a.text) : { items: [], total: 0 };
+      const data = { sold: { items: sold.items, total: sold.total }, active: { items: active.items, total: active.total } };
+      if (sold.items.length) await cacheSet(key, data); // on ne garde pas les pages vides en cache
+      return data;
+    })();
+    inflight.set(key, p);
+    try { return await p; } finally { inflight.delete(key); }
+  }
+
+  async function getMarket(title) {
+    const queries = FP.buildQueries(title);
+    if (!queries.length) return { error: 'title' };
+    let last = null;
+    for (let i = 0; i < queries.length; i++) {
+      const data = await getEbayData(queries[i].q);
+      if (data.blocked) return { error: 'blocked' };
+      if (data.error) return { error: 'network' };
+      const m = FP.computeMarket(data, queries[i].tokens, Date.now());
+      m.query = queries[i].q;
+      m.broadened = i > 0;
+      last = m;
+      if (m.n >= settings.minComps) break;
+    }
+    return { market: last };
+  }
+
+  /* eBay injoignable ou bloqué : on analyse quand même, avec une
+     estimation locale (moins fiable, signalée comme telle). */
+  function fallbackMarket(title, listingPrice, reason) {
+    log('repli sur estimation locale (', reason, ') :', title);
+    const market = FP.guessMarket(title, listingPrice);
+    market.fallbackReason = reason;
+    return { market, estimated: true };
+  }
+
+  /* ───────────── Extraction d'une annonce ───────────── */
+  function pick(root, specs) {
+    for (const spec of specs || []) {
+      const [sel, attr] = spec.split('@');
+      let els;
+      try { els = sel ? [root.querySelector(sel)] : [root]; } catch (e) { continue; }
+      const el = els[0];
+      if (!el) continue;
+      const v = attr ? el.getAttribute(attr) : el.textContent;
+      if (v && v.trim()) return v.trim();
+    }
+    return '';
+  }
+
+  function extract(card, target) {
+    let title = pick(card, target.title);
+    let priceText = pick(card, target.price);
+    let link = pick(card, target.link);
+
+    if (!title) {
+      title = pick(card, ['a[title]@title', 'img[alt]@alt', 'h1', 'h2', 'h3', 'h4']);
+      if (!title) {
+        const a = card.querySelector('a[href]');
+        title = a ? (a.textContent || '').trim() : '';
+      }
+    }
+    title = FP.cleanTitle(title);
+
+    let price = priceText ? FP.parsePrice(priceText) : null;
+    if (!price) price = FP.parsePrice(card.textContent || '');
+    if (!price || !title) return null;
+
+    const text = card.textContent || '';
+    return {
+      title,
+      priceEUR: FP.toEUR(price.value, price.currency, settings.rates),
+      rawPrice: price,
+      shipping: FP.parseShipping(text),
+      priceKind: adapter.bidRe && adapter.bidRe.test(text) ? 'bid' : adapter.priceKind,
+      link
+    };
+  }
+
+  /* ───────────── Badge ───────────── */
+  const CSS = `
+    :host{all:initial;display:block;margin:6px 0 2px;font:12px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#0f172a;position:relative;z-index:5}
+    *{box-sizing:border-box}
+    .b{--c:#475569;--bg:#f8fafc;border:1px solid var(--c);border-left-width:4px;background:var(--bg);border-radius:6px;cursor:pointer;overflow:hidden}
+    .b.great{--c:#047857;--bg:#ecfdf5}.b.good{--c:#15803d;--bg:#f0fdf4}.b.ok{--c:#b45309;--bg:#fffbeb}
+    .b.bad{--c:#b91c1c;--bg:#fef2f2}.b.suspect{--c:#6d28d9;--bg:#f5f3ff}.b.parts{--c:#9a3412;--bg:#fff7ed}.b.na,.b.load{--c:#64748b;--bg:#f8fafc}
+    .top{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:5px 8px}
+    .v{font-weight:700;color:var(--c)}
+    .m{font-weight:600}
+    .s{color:#334155}
+    .more{display:none;border-top:1px solid #e2e8f0;padding:6px 8px;background:#fff}
+    .b.open .more{display:block}
+    table{border-collapse:collapse;width:100%}
+    td{padding:1px 0;vertical-align:top}td:last-child{text-align:right;font-weight:600;white-space:nowrap;padding-left:10px}
+    .note{margin-top:5px;color:#64748b;font-size:11px}
+    .warn{margin-top:4px;color:#b45309;font-size:11px}
+    a{color:#2563eb;text-decoration:underline}
+    .links{margin-top:5px;display:flex;gap:10px;flex-wrap:wrap}
+  `;
+
+  function mountBadge(card, target) {
+    const host = document.createElement('div');
+    host.setAttribute('data-fp-host', '1');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<style>' + CSS + '</style><div class="b load"><div class="top"><span class="v">FlipPulse</span><span class="s">Analyse en cours…</span></div></div>';
+
+    // Les clics sur le badge ne doivent pas ouvrir l'annonce
+    ['click', 'mousedown', 'mouseup'].forEach(ev => host.addEventListener(ev, e => {
+      if (e.target && e.target.closest && e.target.closest('a')) { e.stopPropagation(); return; }
+      e.preventDefault(); e.stopPropagation();
+    }));
+
+    let anchor = null;
+    if (target.mountAfter) { try { anchor = card.querySelector(target.mountAfter); } catch (e) { /* noop */ } }
+    if (anchor) anchor.insertAdjacentElement('afterend', host);
+    else if (target.single) { const h1 = card.querySelector('h1'); (h1 || card).insertAdjacentElement(h1 ? 'afterend' : 'afterbegin', host); }
+    else card.appendChild(host);
+    return root;
+  }
+
+  const SPEED_ICON = { fast: '⚡', mid: '⏱', slow: '🐌' };
+  const TIER_ICON = { great: '🔥', good: '✅', ok: '🤝', bad: '⛔', na: '❔', suspect: '⚠️', parts: '🔧' };
+
+  function setBadge(root, tier, topHtml, moreHtml) {
+    const b = root.querySelector('.b');
+    b.className = 'b ' + tier;
+    b.innerHTML = '<div class="top">' + topHtml + '</div><div class="more">' + (moreHtml || '') + '</div>';
+    if (!b.__fp) { b.__fp = true; b.addEventListener('click', () => b.classList.toggle('open')); }
+  }
+
+  function renderResult(root, listing, res, market) {
+    const sign = v => (v >= 0 ? '+' : '−') + eur(Math.abs(v));
+    const estimated = !!(market && market.estimated);
+    const speed = market && market.speed;
+    const speedTxt = speed && !estimated
+      ? SPEED_ICON[speed.key] + ' ' + speed.text + (market.estDays ? ' (~' + market.estDays + ' j)' : '')
+      : '';
+
+    let top = '<span class="v">' + TIER_ICON[res.tier] + ' ' + res.label + '</span>';
+    if (res.net != null && (res.tier !== 'parts' && res.tier !== 'suspect')) {
+      top += '<span class="m">' + sign(res.net) + ' (' + Math.round(res.roi) + ' %)</span>';
+    }
+    if (res.resale) top += '<span class="s">revente ≈ ' + eur(res.resale) + '</span>';
+    if (speedTxt && res.tier !== 'na') top += '<span class="s">' + speedTxt + '</span>';
+    if (res.tier === 'na' && market && market.n) top += '<span class="s">(' + market.n + ' vente' + (market.n > 1 ? 's' : '') + ' trouvée' + (market.n > 1 ? 's' : '') + ')</span>';
+
+    let more = '<table>';
+    if (market && market.n) {
+      more += '<tr><td>Prix médian vendu (' + market.n + ' ventes)</td><td>' + eur(market.median) + '</td></tr>';
+      more += '<tr><td>Fourchette (25–75 %)</td><td>' + eur(market.p25) + ' – ' + eur(market.p75) + '</td></tr>';
+    }
+    more += '<tr><td>Coût total estimé' + (res.ship != null ? ' (port ' + eur(res.ship) + ')' : '') + '</td><td>' + eur(res.cost) + '</td></tr>';
+    if (res.net != null) {
+      more += '<tr><td>Frais de revente (' + settings.sellFeePct + ' %)</td><td>−' + eur(res.fee) + '</td></tr>';
+      more += '<tr><td>Marge nette (scénario prudent)</td><td>' + sign(res.net) + ' (' + sign(res.netSafe) + ')</td></tr>';
+      more += '<tr><td>Prix d’achat max conseillé</td><td>' + eur(res.maxBuy) + '</td></tr>';
+    }
+    if (market && market.n) {
+      more += '<tr><td>Rythme de vente</td><td>~' + (market.monthly >= 10 ? Math.round(market.monthly) : market.monthly.toFixed(1)) + ' / mois</td></tr>';
+      more += '<tr><td>Annonces similaires en ligne</td><td>~' + market.activeEst + '</td></tr>';
+    }
+    more += '</table>';
+
+    if (listing.priceKind === 'bid') more += '<div class="warn">Prix = enchère en cours : le prix final peut être plus élevé. Le calcul suppose que l’enchère s’arrête là.</div>';
+    if (res.tier === 'suspect') more += '<div class="warn">Prix très inférieur au marché : contrefaçon, arnaque, pièce défectueuse ou erreur de titre possibles.</div>';
+    if (res.tier === 'parts') more += '<div class="warn">Annonce signalée en panne / pour pièces : les ventes trouvées concernent des articles fonctionnels.</div>';
+    if (res.flags.risky) more += '<div class="warn">Mots à risque détectés dans le titre (copie, réplique, non testé…).</div>';
+    if (res.flags.boxPapers) more += '<div class="note">Boîte / papiers mentionnés : rassure l’acheteur et accélère la revente.</div>';
+    if (market && market.broadened) more += '<div class="note">Recherche élargie (« ' + esc(market.query) + ' ») faute de ventes sur le titre complet : modèle moins précis.</div>';
+    if (market && market.pageFull) more += '<div class="note">Marché très actif : seules les 120 dernières ventes eBay sont analysées.</div>';
+
+    if (market && market.query) {
+      const q = encodeURIComponent(market.query);
+      more += '<div class="links"><a target="_blank" rel="noopener" href="https://www.ebay.fr/sch/i.html?_nkw=' + q + '&LH_Sold=1&LH_Complete=1">Ventes eBay</a>' +
+        '<a target="_blank" rel="noopener" href="https://www.vinted.fr/catalog?search_text=' + q + '">Vinted</a>' +
+        '<a target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?text=' + q + '">Leboncoin</a>' +
+        '<a target="_blank" rel="noopener" href="https://www.catawiki.com/fr/s?q=' + q + '">Catawiki</a></div>';
+    }
+
+    /* Où revendre ? meilleure plateforme par marge nette estimée */
+    if (res.resale && res.tier !== 'parts' && res.tier !== 'suspect') {
+      const outlets = FP.resaleOutlets(res.resale, FP.category(listing.title), settings);
+      if (outlets.length) {
+        more += '<div class="note" style="margin-top:6px"><strong>Où revendre ? (net estimé, trié)</strong></div>';
+        more += '<table>';
+        outlets.forEach((o, i) => {
+          const star = i === 0 ? ' ★' : '';
+          more += '<tr><td>' + star + ' ' + o.name + (o.fit ? '' : ' (peu adapté)') + ' ' + o.speed + '</td><td>' +
+            eur(o.net) + ' <span style="color:#64748b;font-weight:400">(prix ~' + eur(o.price) + ')</span></td></tr>';
+        });
+        more += '</table>';
+      }
+    }
+
+    if (estimated) {
+      const reasonTxt = market.fallbackReason === 'blocked'
+        ? 'eBay demande une vérification : ouvre ebay.fr, valide-la, puis recharge — en attendant, verdict basé sur une estimation locale.'
+        : 'eBay est injoignable : verdict basé sur une estimation locale (catégorie, marque, état), moins fiable que les ventes réelles.';
+      more += '<div class="warn">⚠ ' + reasonTxt + '</div>';
+    }
+
+    more += '<div class="note">Estimation indicative basée sur les ventes terminées eBay.fr — pas une garantie de revente.</div>';
+
+    setBadge(root, res.tier, top, more);
+  }
+
+  function renderError(root, kind) {
+    const msg = {
+      blocked: 'eBay demande une vérification : ouvre ebay.fr, valide-la, puis recharge cette page.',
+      network: 'Impossible de joindre eBay pour le moment.',
+      title: 'Titre non exploitable (caractères non latins ou trop court).'
+    }[kind] || 'Analyse impossible.';
+    setBadge(root, 'na', '<span class="v">❔ Pas d’analyse</span><span class="s">' + esc(msg) + '</span>', '');
+  }
+
+  /* ───────────── Pipeline ───────────── */
+  async function analyze(card, target) {
+    const listing = extract(card, target);
+    if (!listing) { log('annonce ignorée (titre ou prix introuvable)', card); return; }
+    const root = mountBadge(card, target);
+    let r = await getMarket(listing.title);
+    if (r.error === 'title') { renderError(root, 'title'); return; }
+    if (r.error) r = fallbackMarket(listing.title, listing.priceEUR, r.error);
+    const res = FP.evaluate(listing, r.market, settings, adapter);
+    log(listing.title, res.tier, res);
+    renderResult(root, listing, res, r.market);
+  }
+
+  // File d'attente : 3 analyses en parallèle (le background espace les requêtes réseau)
+  const queue = [];
+  let running = 0;
+  function enqueue(card, target) {
+    queue.push({ card, target });
+    pump();
+  }
+  function pump() {
+    while (running < 3 && queue.length) {
+      const { card, target } = queue.shift();
+      running++;
+      analyze(card, target).catch(e => log('erreur', e)).finally(() => { running--; pump(); });
+    }
+  }
+
+  const seen = new WeakSet();
+  let usedFallback = false;
+  let io = null;
+
+  function findCards() {
+    const found = [];
+    for (const target of adapter.targets) {
+      if (target.path && !target.path.test(location.pathname)) continue;
+      if (!target.path && adapter.targets.some(t => t.single && t.path && t.path.test(location.pathname))) continue;
+      let cards = [];
+      if (target.auto) cards = FP.autoCards(document);
+      else {
+        try { cards = Array.from(document.querySelectorAll(target.card)); } catch (e) { cards = []; }
+        // cartes imbriquées : on garde la plus externe
+        cards = cards.filter(c => !(c.parentElement && c.parentElement.closest(target.card)));
+      }
+      if (target.single) cards = cards.slice(0, 1);
+      for (const c of cards) if (!c.closest('[data-fp-host]')) found.push({ card: c, target });
+    }
+    return found;
+  }
+
+  function scan() {
+    let found = findCards();
+    if (!found.length && !usedFallback &&
+        !adapter.targets.some(t => t.single && t.path && t.path.test(location.pathname))) {
+      usedFallback = true;
+      const autoCards = FP.autoCards(document);
+      found = autoCards.map(c => ({ card: c, target: { card: null, auto: true, title: [], price: [], link: [] } }));
+      log('sélecteurs du site sans résultat — repli sur détection automatique :', found.length, 'cartes');
+    }
+    for (const { card, target } of found) {
+      if (seen.has(card)) continue;
+      seen.add(card);
+      io.observe(card);
+      card.__fpTarget = target;
+    }
+  }
+
+  function debounce(fn, ms) {
+    let t;
+    return () => { clearTimeout(t); t = setTimeout(fn, ms); };
+  }
+
+  async function init() {
+    try {
+      const o = await chrome.storage.local.get(STORE);
+      settings = FP.mergeSettings(o[STORE]);
+    } catch (e) { settings = FP.mergeSettings(null); }
+    if (!settings.enabled) return;
+
+    adapter = FP.pickAdapter(location.hostname, settings);
+    if (!adapter) return;
+    if (adapter.skipUrl && adapter.skipUrl.test(location.href)) { log('page de références, pas d’annotation'); return; }
+    log('site détecté :', adapter.name);
+
+    io = new IntersectionObserver(entries => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        io.unobserve(e.target);
+        enqueue(e.target, e.target.__fpTarget);
+      }
+    }, { rootMargin: '400px' });
+
+    scan();
+    new MutationObserver(debounce(scan, 500)).observe(document.body, { childList: true, subtree: true });
+
+    // Navigation interne (sites en SPA) : rescan régulier léger
+    let lastUrl = location.href;
+    setInterval(() => { if (location.href !== lastUrl) { lastUrl = location.href; scan(); } }, 1000);
+
+    // Réglages modifiés : on recharge la page pour appliquer
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area === 'local' && ch[STORE]) settings = FP.mergeSettings(ch[STORE].newValue);
+    });
+  }
+
+  init();
+})();

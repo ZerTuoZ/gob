@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="UTF-8"><title>FlipPulse — Réglages</title>
+<style>
+  :root{--ink:#0f172a;--mut:#64748b;--line:#e2e8f0;--acc:#4338ca}
+  body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#f8fafc}
+  .wrap{max-width:760px;margin:0 auto;padding:28px 20px 60px}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--mut);margin:0 0 24px}
+  section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:18px}
+  h2{font-size:15px;margin:0 0 4px}
+  .hint{color:var(--mut);font-size:12.5px;margin:0 0 14px}
+  .grid{display:grid;grid-template-columns:1fr 130px;gap:10px 16px;align-items:center}
+  input[type=number]{width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font:inherit}
+  textarea{width:100%;min-height:210px;padding:10px;border:1px solid #cbd5e1;border-radius:6px;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;box-sizing:border-box}
+  .sites label{display:inline-flex;align-items:center;gap:6px;margin:0 18px 6px 0}
+  button{padding:8px 14px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font:inherit;cursor:pointer}
+  button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+  .bar{display:flex;gap:10px;align-items:center;position:sticky;bottom:0;background:#f8fafc;padding:12px 0}
+  #msg{color:#15803d;font-weight:600}#msg.err{color:#b91c1c}
+  code{background:#eef2ff;padding:1px 4px;border-radius:4px;font-size:12px}
+</style></head>
+<body><div class="wrap">
+  <h1>FlipPulse</h1>
+  <p class="sub">Règle ce qu’est un « bon achat » pour toi. Tout est enregistré dans ton navigateur.</p>
+
+  <section>
+    <h2>Rentabilité</h2>
+    <p class="hint">Ces valeurs servent à calculer la marge. Mieux vaut être prudent.</p>
+    <div class="grid">
+      <label for="sellFeePct">Frais estimés à la revente (%)</label><input type="number" id="sellFeePct" min="0" max="40" step="0.5">
+      <label for="defaultShipping">Frais de port à l’achat si non affichés (€)</label><input type="number" id="defaultShipping" min="0" step="0.5">
+      <label for="minRoiGood">ROI minimum pour « Bon achat » (%)</label><input type="number" id="minRoiGood" min="0" step="1">
+      <label for="minRoiGreat">ROI minimum pour « Très bon achat » (%)</label><input type="number" id="minRoiGreat" min="0" step="1">
+      <label for="minProfitGood">Marge nette minimum pour « Bon achat » (€)</label><input type="number" id="minProfitGood" min="0" step="1">
+      <label for="minComps">Ventes comparables minimum pour donner un verdict</label><input type="number" id="minComps" min="1" max="30" step="1">
+    </div>
+  </section>
+
+  <section>
+    <h2>Taux de change vers l’euro</h2>
+    <p class="hint">Utilisés pour les sites en autre devise (Jauce en yens, par exemple). Vérifie-les de temps en temps.</p>
+    <div class="grid">
+      <label for="rate_JPY">1 yen (JPY) = … €</label><input type="number" id="rate_JPY" min="0" step="0.0001">
+      <label for="rate_USD">1 dollar (USD) = … €</label><input type="number" id="rate_USD" min="0" step="0.01">
+      <label for="rate_GBP">1 livre (GBP) = … €</label><input type="number" id="rate_GBP" min="0" step="0.01">
+    </div>
+  </section>
+
+  <section>
+    <h2>Sites actifs</h2>
+    <p class="hint">Décoche un site pour ne plus y afficher de badges.</p>
+    <div class="sites" id="sites"></div>
+  </section>
+
+  <section>
+    <h2>Ajouter un autre site</h2>
+    <p class="hint">
+      Un site par objet JSON. Seuls <code>host</code> et <code>card</code> (sélecteur CSS d’une annonce de la liste) sont obligatoires.
+      Sans <code>card</code>, l’extension essaie de repérer les annonces toute seule (prix + image + lien).
+      Champs facultatifs : <code>name</code>, <code>title</code>, <code>price</code>, <code>link</code> (sélecteurs, <code>sel@attribut</code> accepté),
+      <code>currency</code> (EUR, JPY…), <code>extraCostPct</code> et <code>extraFixed</code> (frais acheteur), <code>defaultShipping</code>,
+      <code>priceKind</code> (<code>fixed</code> ou <code>bid</code> pour des enchères).
+      Le navigateur te demandera l’autorisation d’accéder au site.
+    </p>
+    <textarea id="custom" spellcheck="false"></textarea>
+  </section>
+
+  <section>
+    <h2>Maintenance</h2>
+    <label><input type="checkbox" id="debug"> Journal de débogage dans la console (F12)</label>
+    <p style="margin:12px 0 0"><button id="clear">Vider le cache des prix eBay</button></p>
+  </section>
+
+  <div class="bar"><button class="pri" id="save">Enregistrer</button><span id="msg"></span></div>
+</div>
+<script src="src/lib.js"></script>
+<script src="src/adapters.js"></script>
+<script src="options.js"></script>
+</body></html>

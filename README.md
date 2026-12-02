@@ -1,55 +1,56 @@
-# ⚡ FlipPulse — Extension navigateur (Analyseur de Rentabilité Achat-Revente)
+# ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
-Transformé depuis l'analyseur web FlipPulse en **extension Chrome / Edge / Firefox (Manifest V3)**.
+Affiche sous chaque annonce (Vinted, Leboncoin, eBay, Catawiki, Jauce…) un badge
+FlipPulse : **marge nette de revente, verdict d'achat, vitesse de revente, et où
+revendre au meilleur prix**.
 
-## Ce que fait l'extension
+## v1.1 — corrections
 
-- **Sous chaque annonce** (résultats de recherche, listing) elle injecte un badge FlipPulse :
-  - 🟢 **TRÈS BON ACHAT** / **BON ACHAT** / 🟠 **À NÉGOCIER** / 🔴 **À ÉVITER**
-  - **Marge nette estimée** (+X € / ROI %) après frais de plateforme, livraison et douane
-  - **Vitesse de revente** : « Se revend vite (~2-7 j) », « modérée (~10-21 j) », « lente (30-60+ j) »
-  - Clic sur le badge → détails : estimation par plateforme (Catawiki, eBay, Vinted, Leboncoin),
-    prix d'achat max conseillé, risques, lien vers les **ventes réussies eBay**.
-- **Pages produit** : un panneau FlipPulse complet en bas à droite avec coûts ajustables
-  (frais %, livraison, douane) recalculés en direct.
-- Détection automatique : catégorie (montres, mode, tech, collection, maison), état
-  (neuf → pour pièces), marque premium (Rolex, Chanel, Jordan, Lego…), boîte/papiers,
-  **mots-clés à risque** (bloqué iCloud, HS, copie, pour pièces…).
-- Conversion automatique des prix en **¥ (Jauce / Yahoo Auctions / Buyee)** vers l'€.
+- **Fini « Impossible de joindre eBay » sans analyse** : si eBay est bloqué (403
+  anti-robot) ou injoignable, l'extension bascule sur une **estimation locale**
+  (catégorie, marque, état du titre) et affiche quand même un verdict, signalé
+  comme estimation. Les requêtes eBay sont aussi passées sans cookies puis avec,
+  avec en-têtes navigateur, pour réduire les blocages.
+- **Où revendre ?** : le badge classe désormais **eBay, Vinted, Leboncoin et
+  Catawiki** par **marge nette estimée** (frais de vente déduits) avec la vitesse
+  de vente typique de chaque plateforme (⚡ rapide, ⏱ modérée, 🐌 lente). La
+  meilleure option est marquée ★.
+- **Sélecteurs mis à jour** (Vinted `item-card`, Leboncoin `adcard`, eBay
+  `s-card`) + **détection automatique de secours** des cartes si le site change
+  de HTML.
+- ebay.com accepté en plus d'eBay.fr (utile pour les articles Jauce/internationaux).
 
-## Sites pris en charge
+## Comment ça marche
 
-eBay (tous pays), Vinted, Leboncoin, Catawiki, Jauce, Buyee — plus :
-- **« Autres sites »** (option) : analyse les pages produit de n'importe quel site via ses données structurées.
-- **Sélecteurs personnalisés** (page Options) : ajoutez n'importe quel site (pattern URL + sélecteurs CSS)
-  pour adapter l'extension à tout nouveau site sans toucher au code.
+1. Chaque annonce visible est lue (titre, prix, port).
+2. L'extension interroge les **ventes terminées d'eBay** (requêtes espacées via le
+   service worker, cache 6 h) : prix médian, fourchette 25–75 %, rythme de vente
+   mensuel, offres concurrentes en ligne.
+3. Verdict : 🔥 Très bon achat, ✅ Bon achat, 🤝 À négocier, ⛔ À éviter,
+   ⚠️ Prix suspect, 🔧 Pièces/HS — avec marge nette, scénario prudent (25 % bas),
+   et **prix d'achat max conseillé**.
+4. Si eBay ne répond pas : estimation locale affichée avec un avertissement clair.
 
 ## Installation (Chrome / Edge / Brave)
 
-1. Ouvrir `chrome://extensions`
-2. Activer « Mode développeur » (coin haut droit)
-3. « Charger l'extension non empaquetée » → sélectionner ce dossier `flippulse-extension`
-4. Visiter eBay / Vinted / Leboncoin / Catawiki / Jauce : les badges apparaissent sous les annonces.
+1. `chrome://extensions` → **Mode développeur**
+2. **Charger l'extension non empaquetée** → dossier du dépôt
+3. Va sur Vinted, Leboncoin, eBay, Catawiki ou Jauce.
 
-Firefox : `about:debugging` → « Ce Firefox » → « Charger un module complémentaire temporaire » → `manifest.json`.
+Firefox : `about:debugging` → « Ce Firefox » → « Charger un module
+complémentaire temporaire » → `manifest.json`.
 
-## Réglages (popup de l'icône)
+## Réglages (popup → « Ouvrir les réglages »)
 
-- Activer/désactiver l'extension, masquer les mauvais achats, analyser tous les sites
-- Frais de revente (%), livraison type, douane type, taux ¥→€
-- Seuils ROI pour « Bon achat » (défaut 20 %) et « Très bon achat » (défaut 40 %)
-
-## Verdicts (logique FlipPulse portée dans `lib/analyzer.js`)
-
-| Verdict | Condition |
-|---|---|
-| Très bon achat | ROI ≥ 40 %, risque faible, vente ≥ moyenne |
-| Bon achat | ROI ≥ 20 % |
-| À négocier | ROI entre 0 et 20 % |
-| À éviter | Marge négative ou mots-clés critiques |
+- Frais de revente (%), port par défaut, seuils ROI/marge, nombre mini de ventes
+  comparables, taux de change (JPY/USD/GBP), activation par site, mode debug.
+- **Sites personnalisés** : ajoute n'importe quel site (hôte + sélecteurs CSS)
+  dans le champ JSON — l'extension demande l'autorisation d'accès et s'adapte.
 
 ## Limites
 
-Les estimations reposent sur des multiplicateurs de marché par catégorie/marque/état
-(même logique que l'analyseur FlipPulse d'origine, sans appel réseau). Les badges sont une
-**aide au sourcing** : vérifiez toujours les ventes réussies réelles via le lien eBay inclus.
+- eBay peut exiger une vérification : ouvre ebay.fr, valide, recharge la page.
+  En attendant, l'analyse utilise l'estimation locale (moins précise).
+- Les prix Catawiki/Jauce affichés sont des enchères en cours : le prix final
+  peut être plus élevé.
+- Estimations indicatives, pas une garantie de revente.
