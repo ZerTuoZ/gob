@@ -121,6 +121,39 @@
     return out;
   };
 
+  /* Marques reconnues (une ou deux mots) pour enrichir une requête trop
+     maigre à partir de la description de l'annonce. */
+  const BRAND_WORDS = ['rolex', 'omega', 'seiko', 'citizen', 'cartier', 'breitling',
+    'tissot', 'longines', 'iwc', 'panerai', 'vacheron', 'audemars', 'hamilton',
+    'orient', 'casio', 'bulova', 'doxa', 'jordan', 'nike', 'adidas', 'salomon',
+    'moncler', 'burberry', 'gucci', 'prada', 'chanel', 'hermes', 'celine', 'loewe',
+    'stone', 'carhartt', 'levis', 'asics', 'hoka', 'arc teryx', 'canada goose'];
+  const MODEL_WORDS = ['constellation', 'seamaster', 'speedmaster', 'aquaterra',
+    'deville', 'submariner', 'datejust', 'daytona', 'nautilus', 'santos',
+    'professional', 'protrek', 'gshock', 'propex', 'presage', 'sarx', 'sarb'];
+
+  /**
+   * Enrichit un titre trop court (souvent réduit à la marque par les proxies
+   * japonais) avec marque, série de modèle et référence trouvés dans la
+   * description de l'annonce. Renvoie le titre d'origine s'il est suffisant.
+   */
+  FP.enrichQuery = function (title, blob) {
+    const base = FP.tokens(FP.cleanTitle(title));
+    if (base.length >= 3 || !blob) return FP.cleanTitle(title);
+    const n = FP.normalize(blob);
+    const out = base.slice();
+    const add = w => { if (out.length < 6 && !out.includes(w)) out.push(w); };
+    for (const b of BRAND_WORDS) if (n.includes(b)) { add(b); if (out.length >= 3) break; }
+    for (const m of MODEL_WORDS) if (n.includes(m)) add(m);
+    if (out.length < 4) {
+      for (const ref of (n.match(/\b\d{3,4} \d{2,4}\b/g) || [])) {
+        ref.split(' ').forEach(add);
+        if (out.length >= 4) break;
+      }
+    }
+    return out.join(' ');
+  };
+
   FP.isRelevant = function (title, tokens) {
     if (!tokens || !tokens.length) return true;
     const n = FP.normalize(title);

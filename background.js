@@ -7,6 +7,7 @@ const GAP_MS = 800;       // délai minimal entre deux requêtes
 const MAX_PARALLEL = 1;
 /* Sources autorisées (eBay retiré comme source : anti-bots trop bloquants). */
 const ALLOWED = [
+  /^https:\/\/([a-z0-9-]+\.)?jauce\.com\//,
   /^https:\/\/watchcharts\.com\//,
   /^https:\/\/www\.catawiki\.com\/en\/s\?/,
   /^https:\/\/www\.vinted\.fr\/api\//,

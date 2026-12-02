@@ -462,7 +462,23 @@
     if (!root) return; // badge déjà posé sur ce listing (lien dupliqué)
     /* Filet de sécurité : si l'analyse dépasse 60 s (réseau pendu), on rend
        quand même un verdict (estimation locale signalée). */
-    let r = await withTimeout(getMarket(listing.title), 60000);
+    /* Titre trop maigre (marque seule) : on lit la description de l'annonce
+       pour extraire marque + modèle + référence. */
+    let marketTitle = listing.title;
+    try {
+      if (FP.tokens(FP.cleanTitle(listing.title)).length < 3 && listing.link) {
+        const blob = await fetchDetailText(listing.link);
+        if (blob) {
+          const enriched = FP.enrichQuery(listing.title, blob);
+          if (FP.tokens(enriched).length > FP.tokens(FP.cleanTitle(listing.title)).length) {
+            log('titre enrichi depuis la description :', listing.title, '→', enriched);
+            marketTitle = enriched;
+          }
+        }
+      }
+    } catch (e) { log('enrichissement :', e); }
+
+    let r = await withTimeout(getMarket(marketTitle), 60000);
     if (!r || r.error) r = fallbackMarket(listing.title, listing.priceEUR, (r && r.error) || 'timeout');
     const res = FP.evaluate(listing, r.market, settings, adapter);
     log(listing.title, res.tier, res);

@@ -1,5 +1,16 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.10 — enrichissement par la description de l'annonce
+
+- Si le titre extrait est trop maigre (souvent réduit à la marque par les
+  proxies japonais : « OMEGA »), l'extension va lire la **page de détail** de
+  l'annonce (og:title, description, texte) et en extrait **marque + série de
+  modèle + référence** (« OMEGA » + description → requête
+  « omega constellation 1502 30 »).
+- Requêtes bien plus précises sur WatchCharts / Catawiki / Vinted / Leboncoin,
+  donc médianes fiables. Cache 6 h par page de détail.
+- Planchers de marque appliqués après enrichissement.
+
 ## v1.9 — planchers de marque (montres) + outliers IQR
 
 - **Plancher de valeur par marque** : une Omega portable ne se vend pas sous
