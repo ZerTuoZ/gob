@@ -1,6 +1,6 @@
 /* FlipPulse — content script.
-   Pour chaque annonce visible : lit titre + prix, interroge les ventes terminées d'eBay.fr,
-   calcule marge / ROI / rapidité de revente, puis affiche un badge sous l'annonce. */
+   Pour chaque annonce visible : lit titre + prix, interroge les sources de marché (WatchCharts,
+   Catawiki, Vinted, Leboncoin), calcule marge / ROI / rapidité de revente, puis affiche un badge. */
 (function () {
   'use strict';
   const FP = globalThis.FP;
@@ -47,94 +47,14 @@
     try { await chrome.storage.local.set({ [key]: { t: Date.now(), d } }); } catch (e) { /* quota */ }
   }
 
-  /* ───────────── Lecture des pages eBay.fr ───────────── */
-  function ebayUrl(q, kind, host) {
-    const base = 'https://' + (host || 'www.ebay.fr') + '/sch/i.html?_nkw=' + encodeURIComponent(q) + '&_ipg=120';
-    return kind === 'sold' ? base + '&LH_Sold=1&LH_Complete=1&_sop=13' : base + '&_sop=12';
-  }
-
-  function parseEbayPage(html) {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const hasResults = !!doc.querySelector('.srp-results, .srp-controls__count-heading');
-    if (!hasResults && /captcha|splashui|v[eé]rification de s[eé]curit[eé]|Pardon Our Interruption/i.test(html)) {
-      return { blocked: true, items: [], total: 0 };
-    }
-    let nodes = Array.from(doc.querySelectorAll('ul.srp-results > li'));
-    if (!nodes.length) nodes = Array.from(doc.querySelectorAll('li.s-item, li.s-card, div.s-card'));
-    const items = [];
-    for (const li of nodes) {
-      const tEl = li.querySelector('.s-item__title, .s-card__title, [role="heading"]');
-      const pEl = li.querySelector('.s-item__price, .s-card__price');
-      if (!tEl || !pEl) continue;
-      const priceText = pEl.textContent || '';
-      const prices = FP.parsePrices(priceText);
-      if (prices.length !== 1) continue; // fourchettes « 10 € à 20 € » ignorées
-      const title = (tEl.textContent || '').replace(/^\s*(Nouvelle annonce|Sponsoris[ée]e?)\s*/i, '').trim();
-      if (!title || /^(shop on ebay|r[eé]sultats)/i.test(title)) continue;
-      items.push({
-        title,
-        price: FP.toEUR(prices[0].value, prices[0].currency, settings.rates),
-        soldAt: FP.parseSoldDate(li.textContent || '')
-      });
-    }
-    let total = items.length;
-    const head = doc.querySelector('.srp-controls__count-heading');
-    if (head) {
-      const m = (head.textContent || '').replace(/\u00a0|\u202f/g, ' ').match(/([\d][\d\s.]*)\s*r[eé]sultat/i);
-      if (m) total = parseInt(m[1].replace(/[\s.]/g, ''), 10) || total;
-    }
-    return { items, total };
-  }
-
-  const inflight = new Map();
-  const CPRE = 'fpc2:';   // préfixe v2 : invalide les caches des versions antérieures
-  async function getEbayData(q) {
-    const key = CPRE + q;
-    const cached = await cacheGet(key);
-    if (cached) return cached;
-    if (inflight.has(key)) return inflight.get(key);
-    const p = (async () => {
-      /* eBay.fr bloque parfois les requêtes automatisées : on retente sur
-         eBay.com avant de déclarer forfait. */
-      let lastErr = { error: 'network' };
-      for (const host of ['www.ebay.fr', 'www.ebay.com']) {
-        const [s, a] = await Promise.all([fetchText(ebayUrl(q, 'sold', host)), fetchText(ebayUrl(q, 'active', host))]);
-        if (!s.ok) {
-          lastErr = { error: (s.status === 403 || s.status === 429) ? 'blocked' : 'network' };
-          continue;
-        }
-        const sold = parseEbayPage(s.text);
-        if (sold.blocked) { lastErr = { error: 'blocked' }; continue; }
-        const active = a.ok ? parseEbayPage(a.text) : { items: [], total: 0 };
-        const data = { sold: { items: sold.items, total: sold.total }, active: { items: active.items, total: active.total } };
-        if (sold.items.length) await cacheSet(key, data); // on ne garde pas les pages vides en cache
-        return data;
-      }
-      return lastErr;
-    })();
-    inflight.set(key, p);
-    try { return await p; } finally { inflight.delete(key); }
-  }
-
   async function getMarket(title) {
     const queries = FP.buildQueries(title);
     if (!queries.length) return { error: 'title' };
-    let last = null, lastData = null, ebayErr = null;
-    for (let i = 0; i < queries.length; i++) {
-      const data = await getEbayData(queries[i].q);
-      /* eBay bloqué ou injoignable : on ne s'arrête PAS là — les sources
-         de secours (Catawiki, Vinted, Leboncoin…) sont justement là pour ça. */
-      if (data.error) { ebayErr = data.error; break; }
-      const m = FP.computeMarket(data, queries[i].tokens, Date.now(), settings.maxAgeDays);
-      m.query = queries[i].q;
-      m.broadened = i > 0;
-      last = m;
-      lastData = data;
-      if (m.n >= settings.minComps) return { market: m };
-    }
 
-    /* eBay vendu trop maigre : sources de secours (cote WatchCharts,
-       Catawiki, prix demandés Vinted / Leboncoin / eBay actifs). */
+    /* Sources de marché, par fiabilité décroissante (eBay supprimé comme
+       source : ses anti-bots bloquaient trop souvent les requêtes) :
+       WatchCharts (cote modèle) > Catawiki (enchères expertes en cours) >
+       Vinted > Leboncoin (prix demandés, décote appliquée) > estimation. */
     const alt = queries[1] || queries[0];
     const now = Date.now();
     const trySrc = (items, factor, note) => {
@@ -147,15 +67,17 @@
     };
 
     try {
-      const wc = await getWatchCharts(alt.q);
-      if (wc && wc.price) {
-        const med = wc.price;
-        return { market: {
-          n: 1, median: med, p25: Math.round(med * 0.85), p75: Math.round(med * 1.15),
-          min: Math.round(med * 0.8), max: Math.round(med * 1.2),
-          monthly: 0, activeEst: 0, estDays: null, speed: 'moyen',
-          srcNote: 'cote WatchCharts (modèle identifié)'
-        } };
+      if (FP.category(title).id === 'watches') {
+        const wc = await getWatchCharts(alt.q);
+        if (wc && wc.price) {
+          const med = wc.price;
+          return { market: {
+            n: 1, median: med, p25: Math.round(med * 0.85), p75: Math.round(med * 1.15),
+            min: Math.round(med * 0.8), max: Math.round(med * 1.2),
+            monthly: 0, activeEst: 0, estDays: null, speed: 'moyen',
+            srcNote: 'cote WatchCharts (modèle identifié)'
+          } };
+        }
       }
       const cw = await getCatawiki(alt.q);
       const mCw = trySrc(cw, 1, 'Catawiki — enchères en cours');
@@ -166,18 +88,13 @@
       const lb = await getLeboncoin(alt.q);
       const mLb = trySrc(lb, 0.85, 'Leboncoin — prix demandés, -15 % appliqués');
       if (mLb) return { market: mLb };
-      if (lastData && lastData.active && lastData.active.items) {
-        const mAct = trySrc(lastData.active.items, 0.8, 'eBay — prix demandés, -20 % appliqués');
-        if (mAct) return { market: mAct };
-      }
-    } catch (e) { log('sources de secours :', e); }
+    } catch (e) { log('sources de marché :', e); }
 
-    if (last) return { market: last };            // eBay maigre mais présent
-    return { error: ebayErr || 'network' };       // rien du tout → estimation
+    return { error: 'network' };
   }
 
-  /* eBay injoignable ou bloqué : on analyse quand même, avec une
-     estimation locale (moins fiable, signalée comme telle). */
+  /* Sources injoignables : on analyse quand même, avec une estimation
+     locale (moins fiable, signalée comme telle). */
   function fallbackMarket(title, listingPrice, reason) {
     log('repli sur estimation locale (', reason, ') :', title);
     const market = FP.guessMarket(title, listingPrice);
@@ -339,7 +256,7 @@
 
     /* Titre japonais (proxy Jauce…) : la marque et la référence restent souvent
        en latin (« OMEGA 1502.30 ») — on garde ces mots-là seuls, c'est plus
-       précis pour interroger eBay que le titre mixte complet. */
+       précis pour interroger les sources de marché que le titre mixte complet. */
     const hasCJK = s => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(s);
     const PROXY_WORD = /^(bid|bids|time|left|hour|hours|minute|minutes|min|yen|jpy|current|price|shipping|s)$/;
     const latinOf = s => {
@@ -488,7 +405,6 @@
       more += '<div class="note">📊 Source : ' + esc(market.srcNote) + '.</div>';
     }
     if (market && market.broadened) more += '<div class="note">Recherche élargie (« ' + esc(market.query) + ' ») faute de ventes sur le titre complet : modèle moins précis.</div>';
-    if (market && market.pageFull) more += '<div class="note">Marché très actif : seules les 120 dernières ventes eBay sont analysées.</div>';
 
     if (market && market.query) {
       const q = encodeURIComponent(market.query);
@@ -515,21 +431,19 @@
 
     if (estimated) top += '<span class="s">⚠ estimation</span>';
     if (estimated) {
-      const reasonTxt = market.fallbackReason === 'blocked'
-        ? 'eBay demande une vérification : ouvre ebay.fr, valide-la, puis recharge — en attendant, verdict basé sur une estimation locale.'
-        : 'eBay est injoignable : verdict basé sur une estimation locale (catégorie, marque, état), moins fiable que les ventes réelles.';
+      const reasonTxt = 'Sources de marché injoignables (WatchCharts, Catawiki, Vinted, Leboncoin) : verdict basé sur une estimation locale (catégorie, marque, état), moins fiable que des données réelles.';
       more += '<div class="warn">⚠ ' + reasonTxt + '</div>';
     }
 
-    more += '<div class="note">Estimation indicative basée sur les ventes d\'occasion récentes (≤ ' + settings.maxAgeDays + ' jours) sur eBay.fr — pas une garantie de revente.</div>';
+    more += '<div class="note">Estimation indicative basée sur des données de marché récentes (sources affichées ci-dessus) — pas une garantie de revente.</div>';
 
     setBadge(root, res.tier, top, more);
   }
 
   function renderError(root, kind) {
     const msg = {
-      blocked: 'eBay demande une vérification : ouvre ebay.fr, valide-la, puis recharge cette page.',
-      network: 'Impossible de joindre eBay pour le moment.',
+      blocked: 'Sources de marché momentanément bloquées — réessayez plus tard.',
+      network: 'Impossible de joindre les sources de marché (WatchCharts, Catawiki, Vinted, Leboncoin).',
       title: 'Titre non exploitable (caractères non latins ou trop court).'
     }[kind] || 'Analyse impossible.';
     setBadge(root, 'na', '<span class="v">❔ Pas d’analyse</span><span class="s">' + esc(msg) + '</span>', '');

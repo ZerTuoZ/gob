@@ -1,5 +1,15 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.8 — eBay retiré comme source de données
+
+- eBay bloquait trop souvent les requêtes (anti-bot) ⇒ source supprimée.
+- Chaîne : **WatchCharts** (cote modèle, montres) → **Catawiki** (enchères
+  expertes en cours) → **Vinted** → **Leboncoin** (prix demandés, −15 %) →
+  estimation locale (dernier recours, signalée).
+- eBay reste une **plateforme de revente** dans le tableau « Où revendre ? »
+  et les badges s'affichent toujours sur les pages eBay.
+- Autorisations réseau eBay retirées du manifest.
+
 ## v1.7.1 — correctif critique : les sources de secours s'exécutent quand eBay est bloqué
 
 La v1.7 avait un retour anticipé : eBay bloqué (vérification anti-bot) ou
