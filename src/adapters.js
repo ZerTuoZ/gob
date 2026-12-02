@@ -120,17 +120,17 @@
       // lien d'enchère + un prix en yens, avec repli sur la détection auto.
       targets: [
         {
-          // Jauce : grille en tableaux, chaque listing est une CELLULE
-          // (image + lien titre + « Bid: X yen » + « Time left »).
-          // innermost = ne garder que les cellules de listing les plus
-          // internes, pas les cellules de mise en page qui les englobent.
-          card: 'table td, table th',
-          innermost: true,
-          require: 'a[href*="auction"], a[href*="bid.php"], a[href*="item.php"]',
-          title: ['a[title]@title', 'img[alt]@alt', 'a[href*="auction"]', 'a[href*="bid.php"]', 'a[href*="item.php"]'],
+          // Jauce : on annote directement CHAQUE LIEN d'enchère (badge juste
+          // en dessous du lien), quelle que soit la structure du site
+          // (tableaux, divs, grille). Le titre vient de l'attribut title du
+          // lien, de l'alt de l'image ou du texte du lien ; le prix est lu
+          // dans la cellule/le conteneur qui entoure le lien.
+          card: 'a[href*="auction"], a[href*="bid.php"], a[href*="item.php"]',
+          linkCard: true,
+          title: ['@title', 'img@alt', 'img[alt]@alt', ''],
           titleReject: /\bbid\b|\bbids\b|time left|yen|jpy|shipping|bid now|current/i,
-          price: ['b', 'font', '[class*="price"]'],
-          link: ['a[href*="auction"]@href', 'a[href*="bid.php"]@href', 'a[href*="item.php"]@href']
+          price: [],
+          link: ['@href']
         },
         {
           card: 'div[class*="item"], div[class*="auction"], div[class*="product"], li[class*="item"]',

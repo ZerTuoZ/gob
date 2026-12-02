@@ -161,6 +161,14 @@
     let priceText = pick(card, target.price);
     let link = pick(card, target.link);
 
+    /* Mode lien : la carte EST le lien d'enchère ; le prix se lit dans le
+       conteneur qui l'entoure (cellule de tableau, bloc, etc.). */
+    if (target.linkCard) {
+      const cell = card.closest('td, th, li') || card.parentElement;
+      priceText = cell ? (cell.textContent || '') : '';
+      link = card.getAttribute('href') || '';
+    }
+
     if (!title) {
       const a = card.querySelector('a[href]');
       title = a ? (a.textContent || '').trim() : '';
@@ -216,6 +224,14 @@
     }));
 
     let anchor = null;
+    if (target.linkCard) {
+      /* Un seul badge par conteneur de listing (un listing peut avoir
+         plusieurs liens : image, titre, enchère). */
+      const cell = card.closest('td, th, li') || card.parentElement;
+      if (cell && cell.querySelector('[data-fp-host]')) return null;
+      card.insertAdjacentElement('afterend', host);
+      return root;
+    }
     if (target.mountAfter) { try { anchor = card.querySelector(target.mountAfter); } catch (e) { /* noop */ } }
     if (anchor) anchor.insertAdjacentElement('afterend', host);
     else if (target.single) { const h1 = card.querySelector('h1'); (h1 || card).insertAdjacentElement(h1 ? 'afterend' : 'afterbegin', host); }
@@ -333,6 +349,7 @@
     const listing = extract(card, target);
     if (!listing) { log('annonce ignorée (titre ou prix introuvable)', card); return; }
     const root = mountBadge(card, target);
+    if (!root) return; // badge déjà posé sur ce listing (lien dupliqué)
     let r = await getMarket(listing.title);
     if (r.error) r = fallbackMarket(listing.title, listing.priceEUR, r.error);
     const res = FP.evaluate(listing, r.market, settings, adapter);
