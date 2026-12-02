@@ -33,12 +33,17 @@ function pump() {
 }
 
 async function fetchAttempt(url, credentials) {
-  const r = await fetch(url, {
-    credentials,
-    headers: { 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.8' },
-    referrerPolicy: 'no-referrer'
-  });
-  return { ok: r.ok, status: r.status, text: await r.text() };
+  const ctrl = new AbortController();
+  const kill = setTimeout(() => ctrl.abort(), 20000);   // connexion pendante => on coupe
+  try {
+    const r = await fetch(url, {
+      credentials,
+      headers: { 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.8' },
+      referrerPolicy: 'no-referrer',
+      signal: ctrl.signal
+    });
+    return { ok: r.ok, status: r.status, text: await r.text() };
+  } finally { clearTimeout(kill); }
 }
 
 /* eBay renvoie souvent 403 aux requêtes sans cookies de session :

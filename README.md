@@ -1,5 +1,19 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.6 — titres Jauce japonais → vraies requêtes eBay
+
+- **Récupération du vrai titre** : sur une page de détail sans titre lisible,
+  l'extension lit `og:title` / `<title>` (suffixe « - Jauce » retiré).
+- **Mots latins sauvés des titres japonais** : « OMEGA コンステレーション
+  1502.30 自動巻き » donne la requête eBay « omega 1502 30 » (marque + réf)
+  au lieu d'un repli sur estimation locale — c'est ce qui rendait les
+  estimations Jauce non concluantes.
+- **Lignes d'enchère ignorées** : les mots de « Bid: … Time left: … » ne
+  polluent plus les requêtes.
+- **Fiabilité réseau** : timeouts (20 s background, 25 s message, 60 s par
+  analyse) — plus jamais de badge « Analyse en cours… » figé ; en cas de
+  dépassement, verdict rendu sur estimation locale signalée.
+
 ## v1.5 — comparables watches dépollués (EN + composants)
 
 - **Filtres bilingues FR/EN** : « for parts », « not working », « spares »,

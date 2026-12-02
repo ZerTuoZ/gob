@@ -17,9 +17,19 @@
   const eur = v => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(v);
 
   /* ───────────── Accès réseau (via le background) ───────────── */
+  /* Les requêtes réseau peuvent rester sans réponse (service worker endormi,
+     connexion pendante) : un timeout évite un badge « Analyse en cours… » figé
+     et une file d'attente bloquée. */
+  function withTimeout(p, ms) {
+    return Promise.race([
+      p,
+      new Promise(res => setTimeout(() => res({ ok: false, error: 'timeout' }), ms))
+    ]);
+  }
+
   async function fetchText(url) {
     try {
-      const r = await chrome.runtime.sendMessage({ type: 'fetch', url });
+      const r = await withTimeout(chrome.runtime.sendMessage({ type: 'fetch', url }), 25000);
       return r || { ok: false, error: 'no-response' };
     } catch (e) {
       return { ok: false, error: String(e) };
@@ -111,7 +121,7 @@
     let last = null;
     for (let i = 0; i < queries.length; i++) {
       const data = await getEbayData(queries[i].q);
-      if (data.blocked) return { error: 'blocked' };
+      if (data.error === 'blocked') return { error: 'blocked' };
       if (data.error) return { error: 'network' };
       const m = FP.computeMarket(data, queries[i].tokens, Date.now(), settings.maxAgeDays);
       m.query = queries[i].q;
@@ -182,7 +192,35 @@
       const a = card.querySelector('a[href]');
       title = a ? (a.textContent || '').trim() : '';
     }
+
+    /* Page de détail : si aucun titre lisible dans la carte (ou uniquement la
+       ligne d'enchère), on récupère le vrai titre via og:title / <title>. */
+    const pageTitle = target.single
+      ? (((document.querySelector('meta[property="og:title"]') || {}).content) || document.title || '')
+          .replace(/\s*[|\u2013-]\s*Jauce.*$/i, '').trim()
+      : '';
+
+    const rawTitle = title;
     title = FP.cleanTitle(title);
+    if (!title && pageTitle) title = FP.cleanTitle(pageTitle);
+
+    /* Titre japonais (proxy Jauce…) : la marque et la référence restent souvent
+       en latin (« OMEGA 1502.30 ») — on garde ces mots-là seuls, c'est plus
+       précis pour interroger eBay que le titre mixte complet. */
+    const hasCJK = s => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(s);
+    const PROXY_WORD = /^(bid|bids|time|left|hour|hours|minute|minutes|min|yen|jpy|current|price|shipping|s)$/;
+    const latinOf = s => {
+      s = String(s || '').split(/\b(?:bid|bids|time left|current price|bid now|shipping)\s*:/i)[0];
+      const words = (s.match(/[A-Za-z0-9][A-Za-z0-9.'-]*/g) || [])
+        .filter(w => !PROXY_WORD.test(w.toLowerCase()));
+      return words.length ? FP.cleanTitle(words.join(' ')) : '';
+    };
+    if ((hasCJK(rawTitle) || !title) && rawTitle) {
+      title = latinOf(rawTitle) || title;
+    }
+    if (hasCJK(title) || !title) {
+      title = latinOf(pageTitle) || title;
+    }
 
     let price = priceText ? FP.parsePrice(priceText) : null;
     if (!price) price = FP.parsePrice(card.textContent || '');
@@ -367,8 +405,10 @@
     if (!listing) { log('annonce ignorée (titre ou prix introuvable)', card); return; }
     const root = mountBadge(card, target);
     if (!root) return; // badge déjà posé sur ce listing (lien dupliqué)
-    let r = await getMarket(listing.title);
-    if (r.error) r = fallbackMarket(listing.title, listing.priceEUR, r.error);
+    /* Filet de sécurité : si l'analyse dépasse 60 s (réseau pendu), on rend
+       quand même un verdict (estimation locale signalée). */
+    let r = await withTimeout(getMarket(listing.title), 60000);
+    if (!r || r.error) r = fallbackMarket(listing.title, listing.priceEUR, (r && r.error) || 'timeout');
     const res = FP.evaluate(listing, r.market, settings, adapter);
     log(listing.title, res.tier, res);
     renderResult(root, listing, res, r.market, adapter);
