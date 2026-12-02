@@ -310,6 +310,9 @@
       more += '<div class="note">' + (market.droppedNew || 0) + ' vente(s) exclue(s) : neuf / reconditionné (prix trop élevés pour une occasion) ; ' +
         (market.droppedOld || 0) + ' vente(s) de plus de ' + settings.maxAgeDays + ' jours ignorée(s).</div>';
     }
+    if (market && market.droppedJunk) {
+      more += '<div class="note">' + market.droppedJunk + ' vente(s) écartée(s) : pièces détachées, HS / pour pièces, modèles femme ou mouvement incompatible (non comparables).</div>';
+    }
     if (market && market.broadened) more += '<div class="note">Recherche élargie (« ' + esc(market.query) + ' ») faute de ventes sur le titre complet : modèle moins précis.</div>';
     if (market && market.pageFull) more += '<div class="note">Marché très actif : seules les 120 dernières ventes eBay sont analysées.</div>';
 

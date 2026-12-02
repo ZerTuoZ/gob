@@ -1,28 +1,55 @@
 {
   "manifest_version": 3,
   "name": "FlipPulse — Détecteur de bonnes affaires",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Affiche sous chaque annonce (Vinted, Leboncoin, eBay, Catawiki, Jauce…) si l'achat est rentable, où revendre (eBay, Vinted, Leboncoin, Catawiki) et si l'article se revend vite.",
-  "permissions": ["storage", "scripting"],
-  "host_permissions": ["https://www.ebay.fr/*", "https://www.ebay.com/*"],
-  "optional_host_permissions": ["*://*/*"],
-  "background": { "service_worker": "background.js" },
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.ebay.fr/*",
+    "https://www.ebay.com/*"
+  ],
+  "optional_host_permissions": [
+    "*://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": [
-        "https://*.vinted.fr/*", "https://*.vinted.be/*", "https://*.vinted.com/*",
-        "https://*.vinted.de/*", "https://*.vinted.es/*", "https://*.vinted.it/*", "https://*.vinted.nl/*",
+        "https://*.vinted.fr/*",
+        "https://*.vinted.be/*",
+        "https://*.vinted.com/*",
+        "https://*.vinted.de/*",
+        "https://*.vinted.es/*",
+        "https://*.vinted.it/*",
+        "https://*.vinted.nl/*",
         "https://*.leboncoin.fr/*",
-        "https://www.ebay.fr/*", "https://www.ebay.com/*",
+        "https://www.ebay.fr/*",
+        "https://www.ebay.com/*",
         "https://*.catawiki.com/*",
         "https://*.jauce.com/*"
       ],
-      "js": ["src/lib.js", "src/adapters.js", "src/content.js"],
+      "js": [
+        "src/lib.js",
+        "src/adapters.js",
+        "src/content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": true
     }
   ],
-  "action": { "default_popup": "popup.html", "default_title": "FlipPulse" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "FlipPulse"
+  },
   "options_page": "options.html",
-  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
 }

@@ -107,10 +107,12 @@
     return FP.normalize(s).split(' ').filter(t => t && (t.length > 1 || /\d/.test(t)) && !STOP.has(t));
   };
 
-  /** Requêtes eBay : une précise (≤ 6 mots) puis une plus large (3 mots) en secours. */
+  /** Requêtes eBay : une précise (≤ 6 mots) puis une plus large (3 mots) en secours.
+   *  Les tokens de dimension (« 35mm », « 40cm ») sont ignorés : presque aucune
+   *  annonce concurrente ne les contient, ils font échouer le test de pertinence. */
   FP.buildQueries = function (title) {
     const seen = new Set();
-    const toks = FP.tokens(FP.cleanTitle(title)).filter(t => !/^\d{7,}$/.test(t) && !seen.has(t) && seen.add(t));
+    const toks = FP.tokens(FP.cleanTitle(title)).filter(t => !/^\d{7,}$/.test(t) && !/^\d{1,4}(mm|cm)$/.test(t) && !seen.has(t) && seen.add(t));
     if (!toks.length) return [];
     const full = toks.slice(0, 6);
     const out = [{ q: full.join(' '), tokens: full }];
@@ -127,10 +129,19 @@
     return hit >= Math.max(1, Math.ceil(tokens.length * 0.6));
   };
 
-  // Annonces en panne / pour pièces (valeur non comparable à un article fonctionnel)
-  const PARTS_RE = /pour pieces|pieces detachees|\bhs\b|defectueu|a reparer|reparer|ne fonctionne|en panne|epave|non fonctionn|hors service|ne demarre|\bcasse(e|es)?\b|bloque|icloud|bricoleur/;
+  // Annonces en panne / pour pièces (valeur non comparable à un article fonctionnel).
+  // Bilingue FR/EN : les titres eBay (y compris ebay.fr) sont souvent en anglais.
+  const PARTS_RE = /pour pieces|pieces detachees|\bhs\b|defectueu|a reparer|reparer|ne fonctionne|en panne|epave|non fonctionn|hors service|ne demarre|\bcasse(e|es)?\b|bloque|icloud|bricoleur|for parts|not working|not running|for repair|\bspares\b|\bparts\b|\bdonor\b|defective|\bjunk\b|project watch|needs? (a )?(service|repair)/;
   // Articles partiels qui polluent les comparables (boîte seule, bracelet seul…)
   const PARTIAL_RE = /boite seule|boite vide|bracelet seul|cadran seul|mouvement seul|couronne seule|verre seul|notice seule|etui seul|coffret vide|\blot de\b|accessoire|housse|maillon/;
+  // Pièces détachées de montre (dials, couronnes, boîtiers nus…) : titres qui
+  // parlent d'un composant sans jamais désigner une montre complète.
+  const WATCH_COMP_RE = /\bdial\b|\bcadran\b|\bmouvement\b|\bmovement\b|\bcal\.? ?\d|\bbezel\b|\blunette\b|\bcrown\b|\bcouronne\b|\bcrystal\b|\bverre\b|\bhands\b|\baiguilles\b|\bcase ?back\b|\bfond de boite\b|\bmaillon\b|\blinks?\b|\bstem\b|\bcannon\b|\brotor\b|\bbalance\b|\bpusher\b|\bpoussoir\b/;
+  const WATCH_KIND_RE = /\bwatch\b|\bmontre\b|\bwristwatch\b|\bautomatic\b|\bautomatique\b|\bchronometer\b|\bchronographe\b|\bchrono\b|\bquartz\b|\bmen\b|\bmens\b|\bhommes?\b|\bladies\b|\bfemme\b|\bdamen\b|\bdonna\b|\bgents\b/;
+  // Modèles femme : marché distinct (plus petits, moins chers) pour les montres.
+  const LADIES_RE = /\bladies\b|\blady\b|\bwomen\b|\bfemme\b|\bfeminin\b|\bdamen\b|\bdonna\b/;
+  const QUARTZ_RE = /\bquartz\b/;
+  const AUTO_RE = /\bautomatic\b|\bautomatique\b|\bchronometer\b/;
   // Mots à risque (reprise de l'analyseur d'origine)
   const RISK_RE = /copie|replique|fake|contrefa|non teste|sans garantie|imitation|\baaa\b/;
   const BOXPAPERS_RE = /boite|papiers|facture|certificat|full set|scelle|warranty card|carte de garantie/;
@@ -191,10 +202,19 @@
   FP.computeMarket = function (data, tokens, now, maxAgeDays) {
     const ageMax = maxAgeDays > 0 ? maxAgeDays : 60;
     const soldAll = (data.sold && data.sold.items) || [];
-    let droppedNew = 0, droppedOld = 0;
+    let droppedNew = 0, droppedOld = 0, droppedJunk = 0;
+    const subj = (tokens || []).join(' ');
+    const subjLadies = LADIES_RE.test(subj);
+    const subjAuto = AUTO_RE.test(subj);
+    const subjQuartz = QUARTZ_RE.test(subj);
     const rel = soldAll.filter(i => {
       const n = FP.normalize(i.title);
-      if (!FP.isRelevant(i.title, tokens) || PARTS_RE.test(n) || PARTIAL_RE.test(n)) return false;
+      if (!FP.isRelevant(i.title, tokens)) return false;
+      if (PARTS_RE.test(n) || PARTIAL_RE.test(n) ||
+          (WATCH_COMP_RE.test(n) && !WATCH_KIND_RE.test(n))) { droppedJunk++; return false; }
+      // Modèles femme / quartz vs automatique : marchés distincts, médianes incomparables.
+      if ((!subjLadies && LADIES_RE.test(n)) ||
+          (subjAuto && QUARTZ_RE.test(n)) || (subjQuartz && AUTO_RE.test(n))) { droppedJunk++; return false; }
       if (NEW_RE.test(n)) { droppedNew++; return false; }
       if (i.soldAt && (now - i.soldAt) / 864e5 > ageMax) { droppedOld++; return false; }
       return true;
@@ -214,7 +234,11 @@
 
     // Offre active estimée (annonces similaires en ligne)
     const actAll = (data.active && data.active.items) || [];
-    const actRel = actAll.filter(i => FP.isRelevant(i.title, tokens) && !PARTS_RE.test(FP.normalize(i.title)));
+    const actRel = actAll.filter(i => {
+      const n = FP.normalize(i.title);
+      return FP.isRelevant(i.title, tokens) && !PARTS_RE.test(n) &&
+        !(WATCH_COMP_RE.test(n) && !WATCH_KIND_RE.test(n));
+    });
     const ratio = actAll.length ? actRel.length / actAll.length : 0;
     const activeTotal = (data.active && data.active.total) || actAll.length;
     const activeEst = actAll.length ? Math.round(activeTotal * ratio) : 0;
@@ -233,6 +257,7 @@
       monthly,
       droppedNew,
       droppedOld,
+      droppedJunk,
       pageFull,
       activeEst,
       activeMedian: FP.percentile(activePrices, 0.5),

@@ -1,5 +1,20 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.5 — comparables watches dépollués (EN + composants)
+
+- **Filtres bilingues FR/EN** : « for parts », « not working », « spares »,
+  « defective », « junk », « donor »… écartés comme les équivalents français.
+- **Pièces détachées de montres exclues** : un comparable qui parle d'un composant
+  (dial, crown, movement, bezel, case back, link…) sans désigner une montre
+  complète n'est plus compté — c'est ce qui écrasait la médiane d'une Omega
+  Constellation à ~200 €.
+- **Marchés distincts** : modèles femme et incompatibilités quartz/automatique
+  écartés selon le sujet analysé.
+- **Tokens de dimension ignorés** dans les requêtes eBay (« 35mm » faisait
+  échouer le test de pertinence sur les vraies annonces).
+- Les ventes écartées pour ces raisons sont comptées dans le badge
+  (« X vente(s) écartée(s) : pièces détachées, HS… »).
+
 ## v1.3 — Jauce corrigé
 
 - **Devise yen complète** : « 16,800 JPY », « 5,000 yen », « ¥5,000 » sont tous
