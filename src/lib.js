@@ -194,10 +194,18 @@
   };
   FP.median = a => FP.percentile(sortedNums(a), 0.5);
 
+  /* Outliers à la règle IQR (1,5 × écart interquartile) : robuste même quand
+     les comparables sont bimodaux (pollution bas de gamme + vraies ventes).
+     Si le filtre viderait le jeu, on garde tout (la source sera jugée
+     ailleurs : plancher de marque, n minimum). */
   function dropOutliers(items) {
     if (items.length < 4) return items;
-    const m = FP.median(items.map(i => i.price));
-    return items.filter(i => i.price >= m * 0.5 && i.price <= m * 1.8);
+    const prices = sortedNums(items.map(i => i.price));
+    const q1 = FP.percentile(prices, 0.25), q3 = FP.percentile(prices, 0.75);
+    const iqr = q3 - q1;
+    const lo = q1 - 1.5 * iqr, hi = q3 + 1.5 * iqr;
+    const kept = items.filter(i => i.price >= lo && i.price <= hi);
+    return kept.length >= Math.max(3, items.length * 0.4) ? kept : items;
   }
 
   /**
@@ -218,7 +226,7 @@
     const rel = soldAll.filter(i => {
       const n = FP.normalize(i.title);
       if (!FP.isRelevant(i.title, tokens)) return false;
-      if (PARTS_RE.test(n) || PARTIAL_RE.test(n) ||
+      if (PARTS_RE.test(n) || PARTIAL_RE.test(n) || RISK_RE.test(n) ||
           (WATCH_COMP_RE.test(n) && !WATCH_KIND_RE.test(n))) { droppedJunk++; return false; }
       // Modèles femme / quartz vs automatique : marchés distincts, médianes incomparables.
       if ((!subjLadies && LADIES_RE.test(n)) ||
@@ -309,6 +317,23 @@
     { re: /omega\b|grand seiko|breitling|cartier|iwc|jaeger|leica|hasselblad|louis vuitton|chanel|dior|celine|loewe/i, add: 0.25 },
     { re: /seiko|tissot|longines|tag heuer|hamilton|jordan|yeezy|stone island|moncler|canada goose|g-shock|gshock/i, add: 0.15 }
   ];
+
+  /* Plancher de valeur par marque (montres) : une montre de luxe PORTABLE
+     ne se vend jamais sous ces niveaux — si une source produit une médiane
+     en dessous, ses comparables sont des polluants (fausses, HS, bas de
+     gamme) et la source doit être rejetée. */
+  const WATCH_FLOORS = [
+    { re: /\brolex\b|\bpatek\b|\baudemars\b|\bvacheron\b|\brichard ?mille\b/, floor: 1500 },
+    { re: /\bomega\b|\bconstellation\b|\bseamaster\b|\bspeedmaster\b/, floor: 220 },
+    { re: /\bcartier\b|\biwc\b|\bjaeger\b|\bbreitling\b|\bpanerai\b|\bjaeger.?lecoultre\b/, floor: 300 },
+    { re: /\btag ?heuer\b|\blongines\b|\bgrand seiko\b|\boris\b/, floor: 150 },
+    { re: /\bseiko\b|\bcitizen\b|\borient\b|\bcasio\b|\borient star\b/, floor: 40 }
+  ];
+  FP.watchFloor = function (title) {
+    const n = FP.normalize(title);
+    for (const f of WATCH_FLOORS) if (f.re.test(n)) return f.floor;
+    return 0;
+  };
 
   /**
    * Estimation locale utilisée quand eBay est injoignable ou bloqué.

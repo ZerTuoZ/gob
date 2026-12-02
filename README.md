@@ -1,5 +1,17 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.9 — planchers de marque (montres) + outliers IQR
+
+- **Plancher de valeur par marque** : une Omega portable ne se vend pas sous
+  ~220 €, une Rolex sous ~1 500 €… Si une source produit une médiane en
+  dessous du plancher, ses comparables sont des polluants (fausses, HS,
+  bas de gamme) et la source est rejetée au profit de la suivante — c'est ce
+  qui produisait des « Omega Constellation à revendre 57 € ».
+- **Comparables « risqués » écartés** (« non testé », « sans garantie », copie…).
+- **Outliers à la règle IQR** au lieu de [0,5–1,8 × médiane] : le filtre
+  précédent vidait totalement le jeu quand les comparables étaient bimodaux
+  (pollution bas de gamme + vraies ventes).
+
 ## v1.8 — eBay retiré comme source de données
 
 - eBay bloquait trop souvent les requêtes (anti-bot) ⇒ source supprimée.

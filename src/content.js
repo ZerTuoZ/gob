@@ -58,19 +58,22 @@
        Vinted > Leboncoin (prix demandés, décote appliquée) > estimation. */
     const alt = queries[1] || queries[0];
     const now = Date.now();
+    const isWatch = FP.category(title).id === 'watches';
+    const floor = isWatch ? FP.watchFloor(title) : 0;
     const trySrc = (items, factor, note) => {
       if (!items || !items.length) return null;
       const m = FP.computeMarket({ sold: { items }, active: { items: [], total: 0 } }, alt.tokens, now, settings.maxAgeDays);
       if (!m || m.n < 3) return null;
       for (const k of ['median', 'p25', 'p75', 'min', 'max']) if (m[k] != null) m[k] = Math.round(m[k] * factor);
+      if (floor && m.median < floor) { log(note, ': médiane', m.median, '€ < plancher', floor, '€ → source rejetée'); return null; }
       m.srcNote = note + ' (' + m.n + ' annonce(s))';
       return m;
     };
 
     try {
-      if (FP.category(title).id === 'watches') {
+      if (isWatch) {
         const wc = await getWatchCharts(alt.q);
-        if (wc && wc.price) {
+        if (wc && wc.price && (!floor || wc.price >= floor)) {
           const med = wc.price;
           return { market: {
             n: 1, median: med, p25: Math.round(med * 0.85), p75: Math.round(med * 1.15),
