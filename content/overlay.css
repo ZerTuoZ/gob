@@ -1,0 +1,25 @@
+/* FlipPulse — filets de sécurité visuelle pour les éléments injectés.
+   L'essentiel du style est inline (résistance aux CSS des sites),
+   ceci garantit lisibilité et pointer sur les badges. */
+
+[data-flippulse-badge] {
+  box-sizing: border-box;
+  clear: both;
+}
+
+[data-flippulse-badge] * {
+  box-sizing: border-box;
+}
+
+[data-flippulse-badge] a {
+  pointer-events: auto;
+}
+
+#flippulse-detail-panel,
+#flippulse-detail-panel * {
+  box-sizing: border-box;
+}
+
+#flippulse-detail-panel input {
+  font-family: inherit;
+}

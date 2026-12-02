@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "FlipPulse — Analyseur de Rentabilité Achat-Revente",
+  "version": "1.0.0",
+  "description": "Sous chaque annonce (eBay, Vinted, Leboncoin, Catawiki, Jauce, Yahoo Auctions...) : verdict achat-revente, marge nette estimée et vitesse de revente.",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "FlipPulse",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options/options.html",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["lib/analyzer.js", "content/content.js"],
+      "css": ["content/overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
