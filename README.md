@@ -1,5 +1,17 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.3 — Jauce corrigé
+
+- **Devise yen complète** : « 16,800 JPY », « 5,000 yen », « ¥5,000 » sont tous
+  reconnus et convertis en euros (avant, le mot « yen » n'était pas détecté).
+- **Adaptateur Jauce dédié** : le site étant en tableaux HTML, les lignes de
+  tableau contenant un lien d'enchère + un prix sont ciblées directement
+  (plus la détection automatique en secours), et le badge s'insère dans une
+  cellule du tableau.
+- **Titres japonais** : quand le titre ne permet pas de construire une requête
+  eBay (caractères japonais), le badge s'affiche quand même avec une estimation
+  locale au lieu de « Titre non exploitable ».
+
 ## v1.2 — prix de revente réalistes (fini les faux bénéfices)
 
 Les comparables ne sont plus pollués par le neuf et les vieilles ventes :

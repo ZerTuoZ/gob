@@ -137,6 +137,9 @@
   }
 
   function extract(card, target) {
+    if (target.require) {
+      try { if (!card.querySelector(target.require)) return null; } catch (e) { /* sélecteur invalide */ }
+    }
     let title = pick(card, target.title);
     let priceText = pick(card, target.price);
     let link = pick(card, target.link);
@@ -202,6 +205,10 @@
     if (target.mountAfter) { try { anchor = card.querySelector(target.mountAfter); } catch (e) { /* noop */ } }
     if (anchor) anchor.insertAdjacentElement('afterend', host);
     else if (target.single) { const h1 = card.querySelector('h1'); (h1 || card).insertAdjacentElement(h1 ? 'afterend' : 'afterbegin', host); }
+    else if (card.tagName === 'TR') {
+      const cell = card.querySelector('td:last-child') || card.querySelector('td, th');
+      if (cell) cell.appendChild(host); else card.appendChild(host);
+    }
     else card.appendChild(host);
     return root;
   }
@@ -313,7 +320,6 @@
     if (!listing) { log('annonce ignorée (titre ou prix introuvable)', card); return; }
     const root = mountBadge(card, target);
     let r = await getMarket(listing.title);
-    if (r.error === 'title') { renderError(root, 'title'); return; }
     if (r.error) r = fallbackMarket(listing.title, listing.priceEUR, r.error);
     const res = FP.evaluate(listing, r.market, settings, adapter);
     log(listing.title, res.tier, res);

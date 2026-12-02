@@ -116,8 +116,31 @@
       extraFixed: 0,
       defaultShipping: 25,
       priceKind: 'bid',
-      // Structure du site non figée : détection automatique des cartes (prix + image + lien).
-      targets: [{ auto: true, title: [], price: [], link: [] }]
+      // Site ancien en tableaux : on cible les lignes de tableau contenant un
+      // lien d'enchère + un prix en yens, avec repli sur la détection auto.
+      targets: [
+        {
+          card: 'table tr',
+          require: 'a[href*="auction"], a[href*="bid.php"], a[href*="item.php"]',
+          title: ['a[href*="auction"]', 'a[href*="bid.php"]', 'a[href*="item.php"]', 'a'],
+          price: ['td', 'b', 'font'],
+          link: ['a[href*="auction"]@href', 'a[href*="bid.php"]@href', 'a[href*="item.php"]@href']
+        },
+        {
+          card: 'div[class*="item"], div[class*="auction"], div[class*="product"], li[class*="item"]',
+          title: ['h3', 'h2', 'h4', 'a'],
+          price: ['[class*="price"]', 'b', 'td'],
+          link: ['a@href']
+        },
+        {
+          path: /auction|bid\.php|item\.php/i,
+          single: true,
+          card: 'main, body',
+          title: ['h1', 'h2', '[class*="title"]'],
+          price: ['[class*="price"]', 'td', 'b'],
+          mountAfter: 'h1'
+        }
+      ]
     }
   ];
 

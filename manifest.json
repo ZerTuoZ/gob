@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FlipPulse — Détecteur de bonnes affaires",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Affiche sous chaque annonce (Vinted, Leboncoin, eBay, Catawiki, Jauce…) si l'achat est rentable, où revendre (eBay, Vinted, Leboncoin, Catawiki) et si l'article se revend vite.",
   "permissions": ["storage", "scripting"],
   "host_permissions": ["https://www.ebay.fr/*", "https://www.ebay.com/*"],

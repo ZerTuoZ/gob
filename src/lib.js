@@ -30,9 +30,9 @@
   };
 
   /* ───────────── Prix ───────────── */
-  const CUR = '€|EUR|¥|円|JPY|\\$|USD|£|GBP|CHF';
+  const CUR = '€|EUR|¥|円|JPY|yen|\\$|USD|£|GBP|CHF';
   const NUM = '\\d{1,3}(?:[\\s\\u00a0\\u202f.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?';
-  const CUR_MAP = { '€': 'EUR', eur: 'EUR', '¥': 'JPY', '円': 'JPY', jpy: 'JPY', $: 'USD', usd: 'USD', '£': 'GBP', gbp: 'GBP', chf: 'CHF' };
+  const CUR_MAP = { '€': 'EUR', eur: 'EUR', '¥': 'JPY', '円': 'JPY', jpy: 'JPY', yen: 'JPY', $: 'USD', usd: 'USD', '£': 'GBP', gbp: 'GBP', chf: 'CHF' };
 
   function toNumber(str) {
     let s = str.replace(/[\s\u00a0\u202f]/g, '');
