@@ -159,6 +159,14 @@
     };
   };
 
+  /** Titre non comparable (pièces, HS, composant seul…) — utilisé aussi par
+   *  les sources de secours (Catawiki, Vinted, Leboncoin). */
+  FP.isJunk = function (title) {
+    const n = FP.normalize(title);
+    return PARTS_RE.test(n) || PARTIAL_RE.test(n) ||
+      (WATCH_COMP_RE.test(n) && !WATCH_KIND_RE.test(n));
+  };
+
   /* ────────────── Dates des ventes terminées ────────────── */
   const MONTHS = { jan: 0, fev: 1, mar: 2, avr: 3, mai: 4, juin: 5, juil: 6, aou: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 

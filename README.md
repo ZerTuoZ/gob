@@ -1,5 +1,21 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.7 — sources de marché multiples (plus dépendant d'eBay)
+
+Quand eBay vendu est trop maigre (< 4 ventes comparables), l'extension
+interroge automatiquement, dans l'ordre :
+
+1. **WatchCharts** (montres) : cote de marché réelle du modèle identifié.
+2. **Catawiki** : enchères expertes en cours (plancher fiable pour montres
+   et objets de collection).
+3. **Vinted** : prix demandés, −15 % appliqués (demandé ≈ réalisé).
+4. **Leboncoin** : prix demandés, −15 % appliqués.
+5. **eBay actifs** : prix demandés, −20 % appliqués.
+6. Estimation locale (dernier recours, signalée « ⚠ estimation »).
+
+La source utilisée est affichée dans le badge (« 📊 Source : … »), avec mise
+en cache 6 h par source et requête.
+
 ## v1.6 — titres Jauce japonais → vraies requêtes eBay
 
 - **Récupération du vrai titre** : sur une page de détail sans titre lisible,

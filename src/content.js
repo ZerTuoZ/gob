@@ -118,7 +118,7 @@
   async function getMarket(title) {
     const queries = FP.buildQueries(title);
     if (!queries.length) return { error: 'title' };
-    let last = null;
+    let last = null, lastData = null;
     for (let i = 0; i < queries.length; i++) {
       const data = await getEbayData(queries[i].q);
       if (data.error === 'blocked') return { error: 'blocked' };
@@ -127,8 +127,49 @@
       m.query = queries[i].q;
       m.broadened = i > 0;
       last = m;
-      if (m.n >= settings.minComps) break;
+      lastData = data;
+      if (m.n >= settings.minComps) return { market: m };
     }
+
+    /* eBay vendu trop maigre : sources de secours (cote WatchCharts,
+       Catawiki, prix demandés Vinted / Leboncoin / eBay actifs). */
+    const alt = queries[1] || queries[0];
+    const now = Date.now();
+    const trySrc = (items, factor, note) => {
+      if (!items || !items.length) return null;
+      const m = FP.computeMarket({ sold: { items }, active: { items: [], total: 0 } }, alt.tokens, now, settings.maxAgeDays);
+      if (!m || m.n < 3) return null;
+      for (const k of ['median', 'p25', 'p75', 'min', 'max']) if (m[k] != null) m[k] = Math.round(m[k] * factor);
+      m.srcNote = note + ' (' + m.n + ' annonce(s))';
+      return m;
+    };
+
+    try {
+      const wc = await getWatchCharts(alt.q);
+      if (wc && wc.price) {
+        const med = wc.price;
+        return { market: {
+          n: 1, median: med, p25: Math.round(med * 0.85), p75: Math.round(med * 1.15),
+          min: Math.round(med * 0.8), max: Math.round(med * 1.2),
+          monthly: 0, activeEst: 0, estDays: null, speed: 'moyen',
+          srcNote: 'cote WatchCharts (modèle identifié)'
+        } };
+      }
+      const cw = await getCatawiki(alt.q);
+      const mCw = trySrc(cw, 1, 'Catawiki — enchères en cours');
+      if (mCw) return { market: mCw };
+      const vn = await getVinted(alt.q);
+      const mVn = trySrc(vn, 0.85, 'Vinted — prix demandés, -15 % appliqués');
+      if (mVn) return { market: mVn };
+      const lb = await getLeboncoin(alt.q);
+      const mLb = trySrc(lb, 0.85, 'Leboncoin — prix demandés, -15 % appliqués');
+      if (mLb) return { market: mLb };
+      if (lastData && lastData.active && lastData.active.items) {
+        const mAct = trySrc(lastData.active.items, 0.8, 'eBay — prix demandés, -20 % appliqués');
+        if (mAct) return { market: mAct };
+      }
+    } catch (e) { log('sources de secours :', e); }
+
     return { market: last };
   }
 
@@ -139,6 +180,95 @@
     const market = FP.guessMarket(title, listingPrice);
     market.fallbackReason = reason;
     return { market, estimated: true };
+  }
+
+  /* ───────── Sources de secours (eBay vendu trop maigre) ───────── */
+  async function cached(key, fn) {
+    const c = await cacheGet(key);
+    if (c) return c;
+    try { const v = await fn(); if (v) await cacheSet(key, v); return v; }
+    catch (e) { return null; }
+  }
+
+  /* WatchCharts : cote de marché réelle par modèle (montres uniquement). */
+  async function getWatchCharts(q) {
+    return cached('fps:wc:' + q, async () => {
+      const r = await fetchText('https://watchcharts.com/search?q=' + encodeURIComponent(q));
+      if (!r.ok) return null;
+      const doc = new DOMParser().parseFromString(r.text, 'text/html');
+      const link = doc.querySelector('a[href*="/watch_model/"]');
+      if (!link) return null;
+      const href = link.getAttribute('href');
+      const d = await fetchText('https://watchcharts.com' + href);
+      if (!d.ok) return null;
+      const m = d.text.match(/\$([\d,]{3,9})\s*MKT/i) ||
+                d.text.match(/market[^$€£]{0,30}\$\s?([\d,]{3,9})/i);
+      if (!m) return null;
+      const val = parseFloat(m[1].replace(/,/g, ''));
+      if (!val || val < 20) return null;
+      return { price: FP.toEUR(val, 'USD', settings.rates), url: 'https://watchcharts.com' + href };
+    });
+  }
+
+  /* Catawiki : enchères expertes en cours (prix plancher fiable pour les
+     montres et objets de collection). */
+  async function getCatawiki(q) {
+    return cached('fps:cw:' + q, async () => {
+      const r = await fetchText('https://www.catawiki.com/en/s?q=' + encodeURIComponent(q));
+      if (!r.ok) return null;
+      const doc = new DOMParser().parseFromString(r.text, 'text/html');
+      const txt = (doc.body.textContent || '').replace(/\u00a0/g, ' ');
+      const re = /(?:current bid|starting bid|sold for|realized(?: price)?|ench[eè]re(?: actuelle)?|vendu pour)\s*[:\s]*[€$£]?\s*([\d][\d.,]*)/gi;
+      const items = [];
+      let m;
+      while ((m = re.exec(txt)) && items.length < 60) {
+        const p = FP.parsePrices(m[0]);
+        if (p.length !== 1) continue;
+        const title = txt.slice(Math.max(0, m.index - 140), m.index).replace(/\s+/g, ' ').trim().slice(-120);
+        items.push({ title, price: FP.toEUR(p[0].value, p[0].currency, settings.rates) });
+      }
+      return items.length ? items : null;
+    });
+  }
+
+  /* Vinted : API JSON publique, prix DEMANDÉS (pas des ventes). */
+  async function getVinted(q) {
+    return cached('fps:vn:' + q, async () => {
+      const r = await fetchText('https://www.vinted.fr/api/v2/items?search_text=' + encodeURIComponent(q) + '&per_page=48&order=relevance');
+      if (!r.ok) return null;
+      let j; try { j = JSON.parse(r.text); } catch (e) { return null; }
+      const items = (j.items || []).map(it => {
+        const p = it.price || {};
+        const v = parseFloat(p.total_amount || p.amount);
+        return v ? { title: it.title || '', price: FP.toEUR(v, p.currency_code || 'EUR', settings.rates) } : null;
+      }).filter(Boolean);
+      return items.length ? items : null;
+    });
+  }
+
+  /* Leboncoin : données SSR __NEXT_DATA__, prix demandés. */
+  async function getLeboncoin(q) {
+    return cached('fps:lb:' + q, async () => {
+      const r = await fetchText('https://www.leboncoin.fr/recherche?text=' + encodeURIComponent(q));
+      if (!r.ok) return null;
+      const m = r.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]+?)<\/script>/);
+      if (!m) return null;
+      let j; try { j = JSON.parse(m[1]); } catch (e) { return null; }
+      const items = [];
+      const walk = o => {
+        if (!o || typeof o !== 'object' || items.length > 60) return;
+        if (Array.isArray(o)) { o.forEach(walk); return; }
+        const pv = Array.isArray(o.price) ? o.price[0] : o.price;
+        const name = o.subject || o.title || o.name;
+        if (typeof pv === 'number' && pv > 0 && typeof name === 'string' && name.length > 4) {
+          items.push({ title: name, price: FP.toEUR(pv, 'EUR', settings.rates) });
+          return;
+        }
+        for (const k in o) walk(o[k]);
+      };
+      walk(j);
+      return items.length ? items : null;
+    });
   }
 
   /* ───────────── Extraction d'une annonce ───────────── */
@@ -350,6 +480,9 @@
     }
     if (market && market.droppedJunk) {
       more += '<div class="note">' + market.droppedJunk + ' vente(s) écartée(s) : pièces détachées, HS / pour pièces, modèles femme ou mouvement incompatible (non comparables).</div>';
+    }
+    if (market && market.srcNote) {
+      more += '<div class="note">📊 Source : ' + esc(market.srcNote) + '.</div>';
     }
     if (market && market.broadened) more += '<div class="note">Recherche élargie (« ' + esc(market.query) + ' ») faute de ventes sur le titre complet : modèle moins précis.</div>';
     if (market && market.pageFull) more += '<div class="note">Marché très actif : seules les 120 dernières ventes eBay sont analysées.</div>';
