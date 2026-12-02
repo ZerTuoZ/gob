@@ -60,12 +60,14 @@
     const now = Date.now();
     const isWatch = FP.category(title).id === 'watches';
     const floor = isWatch ? FP.watchFloor(title) : 0;
-    const trySrc = (items, factor, note) => {
+    const report = [];
+    const trySrc = (items, factor, note, status) => {
+      report.push(note.split(' —')[0] + ' ' + (status || ('n=' + (items ? items.length : 0))));
       if (!items || !items.length) return null;
       const m = FP.computeMarket({ sold: { items }, active: { items: [], total: 0 } }, alt.tokens, now, settings.maxAgeDays);
       if (!m || m.n < 3) return null;
       for (const k of ['median', 'p25', 'p75', 'min', 'max']) if (m[k] != null) m[k] = Math.round(m[k] * factor);
-      if (floor && m.median < floor) { log(note, ': médiane', m.median, '€ < plancher', floor, '€ → source rejetée'); return null; }
+      if (floor && m.median < floor) { log(note, ': médiane', m.median, '€ < plancher', floor, '€ → source rejetée'); report.push(note.split(' —')[0] + ' rejetée (médiane ' + m.median + '€ < plancher ' + floor + '€)'); return null; }
       m.srcNote = note + ' (' + m.n + ' annonce(s))';
       return m;
     };
@@ -73,6 +75,7 @@
     try {
       if (isWatch) {
         const wc = await getWatchCharts(alt.q);
+        report.push('WatchCharts ' + (wc ? 'cote ' + Math.round(wc.price) + '€' : 'inaccessible'));
         if (wc && wc.price && (!floor || wc.price >= floor)) {
           const med = wc.price;
           return { market: {
@@ -94,7 +97,7 @@
       if (mLb) return { market: mLb };
     } catch (e) { log('sources de marché :', e); }
 
-    return { error: 'network' };
+    return { error: 'network', sourceReport: report };
   }
 
   /* Sources injoignables : on analyse quand même, avec une estimation
@@ -118,7 +121,7 @@
   async function getWatchCharts(q) {
     return cached('fps:wc:' + q, async () => {
       const r = await fetchText('https://watchcharts.com/search?q=' + encodeURIComponent(q));
-      if (!r.ok) return null;
+      if (!r.ok) { log('WatchCharts :', r.error || r.status); return null; }
       const doc = new DOMParser().parseFromString(r.text, 'text/html');
       const link = doc.querySelector('a[href*="/watch_model/"]');
       if (!link) return null;
@@ -139,15 +142,17 @@
   async function getCatawiki(q) {
     return cached('fps:cw:' + q, async () => {
       const r = await fetchText('https://www.catawiki.com/en/s?q=' + encodeURIComponent(q));
-      if (!r.ok) return null;
+      if (!r.ok) { log('Catawiki :', r.error || r.status); return null; }
       const doc = new DOMParser().parseFromString(r.text, 'text/html');
       const txt = (doc.body.textContent || '').replace(/\u00a0/g, ' ');
-      const re = /(?:current bid|starting bid|sold for|realized(?: price)?|ench[eè]re(?: actuelle)?|vendu pour)\s*[:\s]*[€$£]?\s*([\d][\d.,]*)/gi;
+      const re = /(?:(current bid)|(starting bid)|(sold for)|(realized(?: price)?)|(ench[eè]re(?: actuelle)?)|(vendu pour))\s*[:\s]*[€$£]?\s*([\d][\d.,]*)/gi;
       const items = [];
       let m;
       while ((m = re.exec(txt)) && items.length < 60) {
         const p = FP.parsePrices(m[0]);
         if (p.length !== 1) continue;
+        /* Enchère de DÉPART (pas encore d'offre) : aucun signal marché si basse. */
+        if (m[2] && FP.toEUR(p[0].value, p[0].currency, settings.rates) < 100) continue;
         const title = txt.slice(Math.max(0, m.index - 140), m.index).replace(/\s+/g, ' ').trim().slice(-120);
         items.push({ title, price: FP.toEUR(p[0].value, p[0].currency, settings.rates) });
       }
@@ -159,7 +164,7 @@
   async function getVinted(q) {
     return cached('fps:vn:' + q, async () => {
       const r = await fetchText('https://www.vinted.fr/api/v2/items?search_text=' + encodeURIComponent(q) + '&per_page=48&order=relevance');
-      if (!r.ok) return null;
+      if (!r.ok) { log('Vinted :', r.error || r.status); return null; }
       let j; try { j = JSON.parse(r.text); } catch (e) { return null; }
       const items = (j.items || []).map(it => {
         const p = it.price || {};
@@ -174,7 +179,7 @@
   async function getLeboncoin(q) {
     return cached('fps:lb:' + q, async () => {
       const r = await fetchText('https://www.leboncoin.fr/recherche?text=' + encodeURIComponent(q));
-      if (!r.ok) return null;
+      if (!r.ok) { log('Leboncoin :', r.error || r.status); return null; }
       const m = r.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]+?)<\/script>/);
       if (!m) return null;
       let j; try { j = JSON.parse(m[1]); } catch (e) { return null; }
@@ -438,6 +443,9 @@
     if (estimated) {
       const reasonTxt = 'Sources de marché injoignables (WatchCharts, Catawiki, Vinted, Leboncoin) : verdict basé sur une estimation locale (catégorie, marque, état), moins fiable que des données réelles.';
       more += '<div class="warn">⚠ ' + reasonTxt + '</div>';
+      if (r.sourceReport && r.sourceReport.length) {
+        more += '<div class="note">Sources essayées : ' + esc(r.sourceReport.join(' · ')) + '.</div>';
+      }
     }
 
     more += '<div class="note">Estimation indicative basée sur des données de marché récentes (sources affichées ci-dessus) — pas une garantie de revente.</div>';
@@ -583,5 +591,9 @@
     });
   }
 
-  init();
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { _getMarket: getMarket, _analyze: analyze, _extract: extract, _setSettings: v => { settings = v; } };
+  } else {
+    init();
+  }
 })();

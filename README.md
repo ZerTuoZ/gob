@@ -1,5 +1,22 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.10.1 — correctif : les sources alternatives rejetaient tous les titres courts
+
+- **Cause racine des estimations biaisées persistantes** : depuis l'enrichissement
+  par la description (v1.10), le test de pertinence exigeait 60 % des tokens de la
+  requête. Les titres courts des autres plateformes (« Omega constellation »,
+  2-3 mots, sans « dial », « mens », « automatic »…) étaient tous rejetés →
+  `n=0` sur Catawiki/Vinted/Leboncoin → repli systématique sur l'estimation
+  ancrée sur le prix de l'annonce (signalée ⚠, mais souvent fausse).
+- **Correctif** : correspondance floue (pluriels, références tronquées :
+  « men » ≈ « mens », « 1502 » ≈ « 150230 ») et règle de secours
+  « marque + un autre token du sujet suffisent » pour les titres courts.
+- **Harnais de test** (`test/harness.js`, Node pur) : rejoue la vraie chaîne
+  de marché (sources → computeMarket → evaluate) avec des réponses réseau
+  simulées. Trois scénarios : `FP_MODE=catawiki-ok`, `FP_MODE=vinted-only`,
+  `FP_MODE=all-fail` — tous vérifiés (médianes réalistes, verdicts cohérents,
+  repli honnête et signalé quand tout échoue).
+
 ## v1.10 — enrichissement par la description de l'annonce
 
 - Si le titre extrait est trop maigre (souvent réduit à la marque par les

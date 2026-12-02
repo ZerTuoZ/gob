@@ -157,9 +157,20 @@
   FP.isRelevant = function (title, tokens) {
     if (!tokens || !tokens.length) return true;
     const n = FP.normalize(title);
-    let hit = 0;
-    for (const t of tokens) if (n.includes(t)) hit++;
-    return hit >= Math.max(1, Math.ceil(tokens.length * 0.6));
+    const words = n.split(' ').filter(Boolean);
+    const hitw = [];
+    for (const t of tokens) {
+      if (n.includes(t)) { hitw.push(t); continue; }
+      /* Correspondance floue pluriel/référence : « men » ≈ « mens »,
+         « 1502 » ≈ « 150230 » — sinon les titres abrégés sont ignorés. */
+      for (const w of words) {
+        if (w.length >= 3 && t.length >= 3 && (w.startsWith(t) || t.startsWith(w))) { hitw.push(t); break; }
+      }
+    }
+    if (hitw.length >= Math.max(2, Math.ceil(tokens.length * 0.6))) return true;
+    /* Titres courts des autres plateformes (Vinted, Catawiki…) : la marque
+       (ou le cœur du sujet) + un autre token du sujet suffisent. */
+    return hitw.length >= 2 && tokens.slice(0, 2).some(t => hitw.includes(t));
   };
 
   // Annonces en panne / pour pièces (valeur non comparable à un article fonctionnel).
