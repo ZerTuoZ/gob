@@ -8,6 +8,7 @@
   window.__flippulseLoaded = true;
 
   const STORE = 'fp_settings';
+  const VERSION = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '?';
   const CACHE_TTL = 6 * 3600 * 1000;
   let settings = null;
   let adapter = null;
@@ -413,6 +414,7 @@
         '<a target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?text=' + q + '">Leboncoin</a>' +
         '<a target="_blank" rel="noopener" href="https://www.catawiki.com/fr/s?q=' + q + '">Catawiki</a></div>';
     }
+    more += '<div class="note">FlipPulse v' + VERSION + '</div>';
 
     /* Où revendre ? meilleure plateforme par marge nette estimée */
     if (res.resale && res.tier !== 'parts' && res.tier !== 'suspect') {
