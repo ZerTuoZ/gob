@@ -1,5 +1,14 @@
 # ⚡ FlipPulse — Détecteur de bonnes affaires (extension navigateur)
 
+## v1.7.1 — correctif critique : les sources de secours s'exécutent quand eBay est bloqué
+
+La v1.7 avait un retour anticipé : eBay bloqué (vérification anti-bot) ou
+injoignable ⇒ estimation locale immédiate, sans jamais interroger
+Catawiki/WatchCharts/Vinted/Leboncoin — précisément le cas où elles servent.
+Corrigé : la chaîne de secours tourne dans tous les cas. Cache eBay
+invalide (nouveau préfixe) pour éliminer les données polluées des versions
+antérieures.
+
 ## v1.7 — sources de marché multiples (plus dépendant d'eBay)
 
 Quand eBay vendu est trop maigre (< 4 ventes comparables), l'extension

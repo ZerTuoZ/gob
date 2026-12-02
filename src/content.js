@@ -87,8 +87,9 @@
   }
 
   const inflight = new Map();
+  const CPRE = 'fpc2:';   // préfixe v2 : invalide les caches des versions antérieures
   async function getEbayData(q) {
-    const key = 'fpc:' + q;
+    const key = CPRE + q;
     const cached = await cacheGet(key);
     if (cached) return cached;
     if (inflight.has(key)) return inflight.get(key);
@@ -118,11 +119,12 @@
   async function getMarket(title) {
     const queries = FP.buildQueries(title);
     if (!queries.length) return { error: 'title' };
-    let last = null, lastData = null;
+    let last = null, lastData = null, ebayErr = null;
     for (let i = 0; i < queries.length; i++) {
       const data = await getEbayData(queries[i].q);
-      if (data.error === 'blocked') return { error: 'blocked' };
-      if (data.error) return { error: 'network' };
+      /* eBay bloqué ou injoignable : on ne s'arrête PAS là — les sources
+         de secours (Catawiki, Vinted, Leboncoin…) sont justement là pour ça. */
+      if (data.error) { ebayErr = data.error; break; }
       const m = FP.computeMarket(data, queries[i].tokens, Date.now(), settings.maxAgeDays);
       m.query = queries[i].q;
       m.broadened = i > 0;
@@ -170,7 +172,8 @@
       }
     } catch (e) { log('sources de secours :', e); }
 
-    return { market: last };
+    if (last) return { market: last };            // eBay maigre mais présent
+    return { error: ebayErr || 'network' };       // rien du tout → estimation
   }
 
   /* eBay injoignable ou bloqué : on analyse quand même, avec une
