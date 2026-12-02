@@ -122,13 +122,15 @@
         {
           card: 'table tr',
           require: 'a[href*="auction"], a[href*="bid.php"], a[href*="item.php"]',
-          title: ['a[href*="auction"]', 'a[href*="bid.php"]', 'a[href*="item.php"]', 'a'],
+          title: ['a[title]@title', 'img[alt]@alt', 'a[href*="auction"]', 'a[href*="bid.php"]', 'a[href*="item.php"]'],
+          titleReject: /\bbid\b|\bbids\b|time left|yen|jpy|shipping|bid now|current/i,
           price: ['td', 'b', 'font'],
           link: ['a[href*="auction"]@href', 'a[href*="bid.php"]@href', 'a[href*="item.php"]@href']
         },
         {
           card: 'div[class*="item"], div[class*="auction"], div[class*="product"], li[class*="item"]',
-          title: ['h3', 'h2', 'h4', 'a'],
+          title: ['h3', 'h2', 'h4', 'img[alt]@alt', 'a[title]@title', 'a'],
+          titleReject: /\bbid\b|\bbids\b|time left|yen|jpy|shipping|bid now|current/i,
           price: ['[class*="price"]', 'b', 'td'],
           link: ['a@href']
         },

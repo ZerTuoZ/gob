@@ -136,20 +136,34 @@
     return '';
   }
 
+  /* Choix du titre : on parcourt les candidats et on ignore les textes qui
+     ne sont pas des titres (lignes d'enchère « Bid: 2,420yen Time left… »,
+     prix, frais de port…) signalés par target.titleReject. */
+  function pickTitle(card, target) {
+    const reject = target.titleReject || null;
+    const lists = [target.title || [], ['a[title]@title', 'img[alt]@alt', 'h1', 'h2', 'h3', 'h4']];
+    for (const list of lists) {
+      for (const spec of list) {
+        const v = pick(card, [spec]);
+        if (!v) continue;
+        if (reject && reject.test(v)) continue;
+        return v;
+      }
+    }
+    return '';
+  }
+
   function extract(card, target) {
     if (target.require) {
       try { if (!card.querySelector(target.require)) return null; } catch (e) { /* sélecteur invalide */ }
     }
-    let title = pick(card, target.title);
+    let title = pickTitle(card, target);
     let priceText = pick(card, target.price);
     let link = pick(card, target.link);
 
     if (!title) {
-      title = pick(card, ['a[title]@title', 'img[alt]@alt', 'h1', 'h2', 'h3', 'h4']);
-      if (!title) {
-        const a = card.querySelector('a[href]');
-        title = a ? (a.textContent || '').trim() : '';
-      }
+      const a = card.querySelector('a[href]');
+      title = a ? (a.textContent || '').trim() : '';
     }
     title = FP.cleanTitle(title);
 

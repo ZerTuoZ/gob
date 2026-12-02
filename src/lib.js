@@ -96,6 +96,9 @@
   FP.cleanTitle = function (t) {
     let s = String(t || '').replace(/\s+/g, ' ').trim();
     s = s.split(/,\s*(?:marque|brand|[eé]tat|taille|size|condition)\s*:/i)[0];
+    // Lignes d'enchère proxy (Jauce…) : « Bid: 2,420yen Time left: 13minute(s) »
+    s = s.split(/\b(?:bid|bids|time left|current price|bid now|shipping)\s*:/i)[0];
+    s = s.replace(/\b\d[\d\s.,]*\s*(?:yen|jpy|円)\b.*$/i, '');
     s = s.replace(/\s*[-–,]?\s*\d[\d\s.,]*\s*(?:€|eur)\b.*$/i, '');
     return s.trim();
   };
